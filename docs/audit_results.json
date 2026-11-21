@@ -1,0 +1,539 @@
+{
+  "stations": {
+    "total_records": 8990,
+    "unique_codes": 8990,
+    "duplicate_code_count": 0,
+    "duplicate_total_excess_records": 0,
+    "duplicate_code_examples": [],
+    "missing_codes_count": 0,
+    "missing_codes_examples": [],
+    "missing_names_count": 1,
+    "missing_names_examples": [
+      {
+        "index": 3235,
+        "code": "P",
+        "properties": {
+          "state": "",
+          "code": "P",
+          "name": "",
+          "zone": "?",
+          "address": ""
+        }
+      }
+    ],
+    "missing_coords_count": 293,
+    "missing_coords_examples": [
+      {
+        "index": 1,
+        "code": "XX-BECE",
+        "name": "XX-BECE",
+        "geometry": null
+      },
+      {
+        "index": 2,
+        "code": "XX-BSPY",
+        "name": "XX-BSPY",
+        "geometry": null
+      },
+      {
+        "index": 3,
+        "code": "YY-BPLC",
+        "name": "YY-BPLC",
+        "geometry": null
+      },
+      {
+        "index": 25,
+        "code": "BJUP",
+        "name": "BJUP",
+        "geometry": null
+      },
+      {
+        "index": 29,
+        "code": "CIKA",
+        "name": "CIKA",
+        "geometry": null
+      }
+    ],
+    "invalid_coords_count": 0,
+    "invalid_coords_examples": []
+  },
+  "trains": {
+    "total_records": 5208,
+    "unique_numbers": 5208,
+    "duplicate_number_count": 0,
+    "duplicate_total_excess_records": 0,
+    "duplicate_number_examples": [],
+    "missing_numbers_count": 0,
+    "missing_numbers_examples": [],
+    "missing_names_count": 1,
+    "missing_names_examples": [
+      {
+        "index": 4918,
+        "number": "06345",
+        "properties": {
+          "third_ac": 1,
+          "arrival": "06:30:00",
+          "from_station_code": "POY",
+          "name": "",
+          "zone": "SR",
+          "chair_car": 0,
+          "first_class": 0,
+          "duration_m": 40,
+          "sleeper": 1,
+          "from_station_name": "POLLACHI JN",
+          "number": "06345",
+          "departure": "18:50:00",
+          "return_train": "06346",
+          "to_station_code": "PGTN",
+          "second_ac": 1,
+          "classes": "",
+          "to_station_name": "PALGHAT TOWN",
+          "duration_h": 11,
+          "type": "Exp",
+          "first_ac": 0,
+          "distance": 638
+        }
+      }
+    ],
+    "missing_from_code_count": 0,
+    "missing_to_code_count": 0,
+    "train_types_breakdown": {
+      "Pass": 2459,
+      "Exp": 1288,
+      "SF": 719,
+      "MEMU": 297,
+      "Hyd": 121,
+      "GR": 52,
+      "Raj": 48,
+      "Drnt": 48,
+      "SKr": 42,
+      "JShtb": 40,
+      "Shtb": 31,
+      "Mail": 19,
+      "Toy": 14,
+      "Del": 8,
+      "DEMU": 4
+    },
+    "train_zones_breakdown": {
+      "NR": 628,
+      "SR": 606,
+      "WR": 470,
+      "SCR": 437,
+      "NER": 394,
+      "ER": 369,
+      "CR": 359,
+      "?": 275,
+      "ECR": 258,
+      "SER": 251,
+      "NWR": 232,
+      "SWR": 227,
+      "NFR": 219,
+      "NCR": 135,
+      "ECoR": 120
+    }
+  },
+  "schedules": {
+    "total_entries": 417080,
+    "keys_in_schedule_records": [
+      "arrival",
+      "day",
+      "departure",
+      "id",
+      "station_code",
+      "station_name",
+      "train_name",
+      "train_number"
+    ],
+    "running_day_keys_found": [
+      "day"
+    ],
+    "running_day_data_present": false,
+    "arrival_string_none_count": 27835,
+    "departure_string_none_count": 27827,
+    "both_string_none_count": 22689,
+    "arrival_missing_or_null_count": 0,
+    "departure_missing_or_null_count": 0,
+    "invalid_arrival_format_count": 0,
+    "invalid_arrival_format_examples": [],
+    "invalid_departure_format_count": 0,
+    "invalid_departure_format_examples": [],
+    "day_distribution": {
+      "1": 183993,
+      "10": 14,
+      "11": 5,
+      "12": 5,
+      "13": 1,
+      "2": 174878,
+      "3": 32888,
+      "4": 2591,
+      "5": 124,
+      "6": 4,
+      "7": 6,
+      "8": 5,
+      "9": 5,
+      "None": 22561
+    },
+    "unusual_day_offsets_count": 10,
+    "unusual_day_offsets_examples": [
+      {
+        "arrival": "None",
+        "day": null,
+        "train_name": "AMRITSAR - CHANDIGARH Intercity SF Exp",
+        "station_name": "AMRITSAR JN",
+        "station_code": "ASR",
+        "id": 444951,
+        "train_number": "12412",
+        "departure": "None"
+      },
+      {
+        "arrival": "None",
+        "day": null,
+        "train_name": "CHANDIGARH - AMRITSAR Intercity SF Exp",
+        "station_name": "CHANDIGARH",
+        "station_code": "CDG",
+        "id": 444917,
+        "train_number": "12411",
+        "departure": "None"
+      },
+      {
+        "arrival": "None",
+        "day": null,
+        "train_name": "Allapuzha Dhanbad Slip Express",
+        "station_name": "ALLEPPEY",
+        "station_code": "ALLP",
+        "id": 485732,
+        "train_number": "18190",
+        "departure": "None"
+      },
+      {
+        "arrival": "None",
+        "day": null,
+        "train_name": "DELHI ANAND VIHAR T - LUCKNOW DOUBLE DECKER",
+        "station_name": "ANAND VIHAR TRM",
+        "station_code": "ANVT",
+        "id": 528748,
+        "train_number": "12584",
+        "departure": "None"
+      },
+      {
+        "arrival": "None",
+        "day": null,
+        "train_name": "LUCKNOW - DELHI ANAND VIHAR T DOUBLE DECKER",
+        "station_name": "LUCKNOW JN",
+        "station_code": "LJN",
+        "id": 528666,
+        "train_number": "12583",
+        "departure": "None"
+      },
+      {
+        "arrival": "None",
+        "day": null,
+        "train_name": "AISHBAGH - PILIBHIT PASS",
+        "station_name": "AISHBAGH",
+        "station_code": "ASSH",
+        "id": 528546,
+        "train_number": "52238",
+        "departure": "None"
+      },
+      {
+        "arrival": "None",
+        "day": null,
+        "train_name": "AHMEDABAD - UDAIPUR Exp",
+        "station_name": "AHMEDABAD JN",
+        "station_code": "ADIJ",
+        "id": 440900,
+        "train_number": "19944",
+        "departure": "None"
+      },
+      {
+        "arrival": "None",
+        "day": null,
+        "train_name": "AISHBAGH - SITAPUR  PASSENGER",
+        "station_name": "AISHBAGH",
+        "station_code": "ASSH",
+        "id": 535950,
+        "train_number": "52250",
+        "departure": "None"
+      },
+      {
+        "arrival": "None",
+        "day": null,
+        "train_name": "OKHA - TUTICORIN Exp",
+        "station_name": "OKHA",
+        "station_code": "OKHA",
+        "id": 508874,
+        "train_number": "19568",
+        "departure": "None"
+      },
+      {
+        "arrival": "None",
+        "day": null,
+        "train_name": "MUMBAI LTT - KAMAKHYA AC Exp",
+        "station_name": "LOKMANYA TILAK TERM",
+        "station_code": "LTT",
+        "id": 474360,
+        "train_number": "12519",
+        "departure": "None"
+      }
+    ],
+    "multi_day_trains_count": 1971,
+    "max_day_offset_seen": 13,
+    "trains_with_highest_days": [
+      {
+        "train_number": "55812",
+        "max_day": 13
+      },
+      {
+        "train_number": "53017",
+        "max_day": 12
+      },
+      {
+        "train_number": "41112",
+        "max_day": 12
+      },
+      {
+        "train_number": "55715",
+        "max_day": 10
+      },
+      {
+        "train_number": "59298",
+        "max_day": 5
+      },
+      {
+        "train_number": "55908",
+        "max_day": 5
+      },
+      {
+        "train_number": "53029",
+        "max_day": 5
+      },
+      {
+        "train_number": "58110",
+        "max_day": 5
+      },
+      {
+        "train_number": "15906",
+        "max_day": 5
+      },
+      {
+        "train_number": "55907",
+        "max_day": 5
+      }
+    ],
+    "overnight_stops_with_dep_before_arr": 121,
+    "overnight_stop_examples": [
+      {
+        "arrival": "23:50:00",
+        "day": 2,
+        "train_name": "Porbandar Muzaffarpur Express",
+        "station_name": "MORADABAD",
+        "station_code": "MB",
+        "id": 309563,
+        "train_number": "19269",
+        "departure": "00:05:00"
+      },
+      {
+        "arrival": "23:45:00",
+        "day": 1,
+        "train_name": "Pilibhit Lakhimpur Passenger",
+        "station_name": "MAILANI",
+        "station_code": "MLN",
+        "id": 342288,
+        "train_number": "52225",
+        "departure": "00:15:00"
+      },
+      {
+        "arrival": "23:59:00",
+        "day": 2,
+        "train_name": "Mumbai CST - Kanyakumari Express",
+        "station_name": "COIMBATORE JN",
+        "station_code": "CBE",
+        "id": 307571,
+        "train_number": "16381",
+        "departure": "00:05:00"
+      },
+      {
+        "arrival": "22:57:00",
+        "day": 1,
+        "train_name": "RAMNAGAR - VARANASI Passenger",
+        "station_name": "MORADABAD",
+        "station_code": "MB",
+        "id": 523508,
+        "train_number": "55322",
+        "departure": "00:35:00"
+      },
+      {
+        "arrival": "23:59:00",
+        "day": 1,
+        "train_name": "Nizamabad Pune Passenger",
+        "station_name": "NAVIPET",
+        "station_code": "NVT",
+        "id": 15557,
+        "train_number": "51422",
+        "departure": "00:01:00"
+      },
+      {
+        "arrival": "23:45:00",
+        "day": 1,
+        "train_name": "Link Secunderabad Express",
+        "station_name": "DORNAKAL JN",
+        "station_code": "DKJ",
+        "id": 36681,
+        "train_number": "57140",
+        "departure": "00:10:00"
+      },
+      {
+        "arrival": "23:50:00",
+        "day": 2,
+        "train_name": "OKHA - TUTICORIN Exp",
+        "station_name": "ERODE JN",
+        "station_code": "ED",
+        "id": 509226,
+        "train_number": "19568",
+        "departure": "00:05:00"
+      },
+      {
+        "arrival": "23:35:00",
+        "day": 1,
+        "train_name": "Azimabad Express",
+        "station_name": "VADODARA JN",
+        "station_code": "BRC",
+        "id": 364219,
+        "train_number": "12947",
+        "departure": "00:05:00"
+      },
+      {
+        "arrival": "23:50:00",
+        "day": 1,
+        "train_name": "Garib Nawaz Express Slip",
+        "station_name": "MORADABAD",
+        "station_code": "MB",
+        "id": 90045,
+        "train_number": "15716",
+        "departure": "00:05:00"
+      },
+      {
+        "arrival": "21:40:00",
+        "day": 3,
+        "train_name": "TIRUNELVELI - KATRA Exp",
+        "station_name": "NEW DELHI",
+        "station_code": "NDLS",
+        "id": 484318,
+        "train_number": "16787",
+        "departure": "00:10:00"
+      }
+    ],
+    "duplicate_schedule_entries_count": 10,
+    "duplicate_schedule_examples": [
+      {
+        "arrival": "06:49:00",
+        "day": 1,
+        "train_name": "Pipar Road -Jodhpur Passenger Special",
+        "station_name": "PIPAR ROAD JN",
+        "station_code": "PPR",
+        "id": 11615,
+        "train_number": "04857",
+        "departure": "06:50:00"
+      },
+      {
+        "arrival": "None",
+        "day": 1,
+        "train_name": "Phulera Rewari Passenger Special",
+        "station_name": "PHULERA JN",
+        "station_code": "FL",
+        "id": 12239,
+        "train_number": "09765",
+        "departure": "11:25:00"
+      },
+      {
+        "arrival": "None",
+        "day": 1,
+        "train_name": "Dalli Rajhara Durg Pass",
+        "station_name": "Dalli Rajhara",
+        "station_code": "DRZ",
+        "id": 12212,
+        "train_number": "08786",
+        "departure": "18:05:00"
+      },
+      {
+        "arrival": "None",
+        "day": 1,
+        "train_name": "Rewari-Phulera Passenger Special",
+        "station_name": "REWARI",
+        "station_code": "RE",
+        "id": 12267,
+        "train_number": "09766",
+        "departure": "09:10:00"
+      },
+      {
+        "arrival": "None",
+        "day": 1,
+        "train_name": "Jodhpur Pipar Road Passenger Special",
+        "station_name": "JODHPUR JN",
+        "station_code": "JU",
+        "id": 11608,
+        "train_number": "04858",
+        "departure": "18:30:00"
+      },
+      {
+        "arrival": "07:55:00",
+        "day": 1,
+        "train_name": "Durg-Raipur Special",
+        "station_name": "DURG",
+        "station_code": "DURG",
+        "id": 11792,
+        "train_number": "08788",
+        "departure": "08:05:00"
+      },
+      {
+        "arrival": "None",
+        "day": 1,
+        "train_name": "Rewari Degana Merta Special",
+        "station_name": "DEGANA JN",
+        "station_code": "DNA",
+        "id": 11801,
+        "train_number": "04853",
+        "departure": "22:30:00"
+      },
+      {
+        "arrival": "None",
+        "day": 1,
+        "train_name": "Durg Dalli Rajhara Pass",
+        "station_name": "DURG",
+        "station_code": "DURG",
+        "id": 6198,
+        "train_number": "08785",
+        "departure": "15:30:00"
+      },
+      {
+        "arrival": "None",
+        "day": 1,
+        "train_name": "Degana Merta Special",
+        "station_name": "MERTA ROAD JN",
+        "station_code": "MTD",
+        "id": 11807,
+        "train_number": "04854",
+        "departure": "03:40:00"
+      },
+      {
+        "arrival": "22:38:00",
+        "day": 1,
+        "train_name": "Rewari Degana Merta Special",
+        "station_name": "JALSU NANAK",
+        "station_code": "JACN",
+        "id": 11802,
+        "train_number": "04853",
+        "departure": "22:38:00"
+      }
+    ],
+    "unique_trains_in_schedules": 5208,
+    "trains_in_trains_json_without_schedules_count": 0,
+    "trains_in_trains_json_without_schedules_sample": [],
+    "trains_in_schedules_without_trains_json_count": 0,
+    "trains_in_schedules_without_trains_json_sample": [],
+    "unique_stations_in_schedules": 8539,
+    "stations_in_schedules_missing_from_stations_json_count": 0,
+    "stations_in_schedules_missing_from_stations_json_sample": [],
+    "stations_in_schedules_missing_from_stations_json_examples": []
+  }
+}
