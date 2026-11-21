@@ -1,125 +1,109 @@
 # RailRoute 🚂
 
-> **A professional, reliable, time-aware Indian Railways journey planner.**
+> **A professional, reliable, time-aware Indian Railways journey planning and fare calculation system.**
 
-RailRoute computes optimal journey itineraries between railway stations in India using offline railway timetable data. It features dual routing engines (**Time-Expanded Dijkstra** and **RAPTOR**), Pareto-optimal trade-offs (earliest arrival vs. fewest transfers), and interactive route visualization.
+RailRoute computes optimal journey itineraries between any two railway stations in India using authentic offline railway timetable data. It features dual routing engines (**RAPTOR** and **Time-Expanded Dijkstra**), exhaustive direct train discovery, multi-transfer connecting journeys, authentic distance-based passenger fare computation according to Ministry of Railways rules, and an interactive Leaflet route map.
 
 ---
 
-## ⚠️ Important Disclaimer: Offline Dataset & Assumptions
+## ⚠️ Important Disclaimers & Assumptions
 
 - **Snapshot Date:** August 8, 2016 (Curated by [DataMeet](https://github.com/datameet/railways), Sanjay Bhangar, and Sajjad Anwar).
-- **Not Live Tracking:** This application does **NOT** provide live train status, real-time delay tracking, or seat availability. Never assume real-time operations.
+- **Not Live Tracking:** This application does **NOT** claim live train tracking or real-time running delays.
+- **Seat Availability:** Seat availability is not included in the offline schedule dataset. The UI provides direct, verified one-click redirection to official [IRCTC Train Search](https://www.irctc.co.in/nget/train-search) for live PNR and berth availability.
 - **Operating Days Fallback:** The source dataset does not contain day-of-week operating calendar schedules (e.g., Mon/Wed/Fri). Therefore, **all trains are modeled assuming daily operation** as a clearly documented fallback.
-- **Attribution & License:** Open dataset under **Creative Commons Zero 1.0 Universal (CC0)**.
+- **Attribution & License:** Open dataset under **Creative Commons Zero 1.0 Universal (CC0)**. Original application code licensed under the **MIT License**.
 
 ---
 
-## Architecture Overview
+## Key Features
 
-```mermaid
-flowchart TD
-    subgraph Data Pipeline
-        RAW["Pinned Raw JSON<br/>(stations, trains, schedules)"] --> SCRIPT["scripts/download_data.py<br/>(SHA-256 verification)"]
-        SCRIPT --> AUDIT["scripts/audit_data.py<br/>(Programmatic Audit)"]
-        AUDIT --> DOCS["docs/DATA.md & audit_results.json"]
-    end
+1. **Complete Train Search Engine**:
+   - Searches all scheduled direct trains between stations (origin or intermediate stops).
+   - Solves the single-train limitation (e.g. `NDLS -> MFP` returns all 6 direct trains: 12236, 12204, 12566, 12524, 12554, 12562).
+   - Generates valid 1-transfer and 2-transfer connecting itineraries with strict $\ge 15$-minute transfer buffers.
+   - Handles multi-day journeys, overnight transfers, and origin/terminus "None" timestamps.
 
-    subgraph Core Engine [Milestones 1 & 2]
-        DOCS -.-> LOADER["Pydantic Loader & Normalizer"]
-        LOADER --> STORE["In-Memory Timetable Store"]
-        STORE --> DIJKSTRA["Baseline: Time-Expanded Dijkstra"]
-        STORE --> RAPTOR["Optimized: RAPTOR Engine"]
-        DIJKSTRA -.->|Equivalence Testing| VERIFY["Hypothesis Test Suite"]
-        RAPTOR -.->|Equivalence Testing| VERIFY
-        RAPTOR --> PARETO["Pareto-Optimal Filter"]
-    end
+2. **Authentic Passenger Fare Calculation**:
+   - Implements official Ministry of Railways telescopic passenger fare slabs across 4 distance tiers.
+   - Supports 8 travel classes: **1A, 2A, 3A, 3E, SL, CC, EC, 2S**.
+   - Calculates base fare, reservation charges, superfast surcharges, Tatkal surcharges, and 5% GST on AC classes.
+   - Computes multi-passenger party totals for configurable adult (1-6) and child (0-4) counts.
+   - Displays transparent itemized fare breakups with explicit estimation disclaimers.
 
-    subgraph Service Layer [Milestones 4 & 6]
-        PARETO --> API["FastAPI REST API"]
-        API --> UI["React + Vite + Leaflet UI"]
-    end
-```
+3. **Booking-Style User Interface**:
+   - Station search with fast keyboard-navigable autocomplete across 8,990 stations.
+   - Travel class selector, Quota picker (`General`, `Tatkal`, `Premium Tatkal`, `Ladies`, `Senior Citizen`), and passenger counter.
+   - Result sorting (Earliest Departure, Earliest Arrival, Fastest Duration, Lowest Fare, Fewest Transfers, Distance) and time-window filtering.
+   - **"View Full Route" modal**: Displays the complete stop-by-stop train timetable with halt durations, day numbers, and scheduled timings.
+   - Interactive **Leaflet route map** rendering geo-referenced railway lines and transfer nodes.
 
 ---
 
-## Project Status: Milestone 0 Completed ✅
+## Technology Stack
 
-Milestone 0 established the rigorous data audit, version pinning, integrity verification, and architectural design of the application.
-
-### Verified Dataset Metrics
-
-| Dataset File | Pinned SHA-256 Checksum | Records | Key Observations |
-| :--- | :--- | :--- | :--- |
-| **`stations.json`** | `9bd5e1da3a859e5359a95f40b6009aa468efb177da4faac57ffdcd7daeb4df18` | **8,990** | 8,990 unique station codes; 0 duplicates; 293 operational halts without GPS coordinates. |
-| **`trains.json`** | `e434d9c56016ccdf2291ccd446586ef87a7fab101084efa5f68871ab27800167` | **5,208** | 5,208 unique train numbers; 0 duplicates; Express, Passenger, Superfast, Rajdhani, Duronto. |
-| **`schedules.json`** | `105d63816acb177eac30a7d156eb2d312625a42ddebd273edee810d2989878ec` | **417,080** | 1,971 multi-day journeys; 121 station stops crossing midnight on same day; 22,689 untimed stops. |
-
-Cross-reference verification confirmed **100% referential integrity**: every train in schedules exists in `trains.json`, and every station in schedules exists in `stations.json`.
+- **Backend:** Python 3.12, FastAPI, Pydantic v2, Uvicorn
+- **Algorithms:** RAPTOR (Round-Based Public Transit Routing), Time-Expanded Dijkstra, Pareto Dominance Filter
+- **Fare Engine:** Ministry of Railways Telescopic Fare Model + optional external live API adapter
+- **Testing:** pytest, Hypothesis, httpx
+- **Frontend:** React 19, Vite, TypeScript, Lucide Icons, Leaflet / React-Leaflet
 
 ---
 
-## Project Structure
+## How to Run the Application
 
-```
-RailRoute/
-├── scripts/
-│   ├── download_data.py       # Pinned dataset downloader with SHA-256 validation
-│   └── audit_data.py          # Programmatic data audit script
-├── data/
-│   ├── .gitkeep               # Gitkeep tracking the data directory
-│   └── (stations.json, trains.json, schedules.json git-ignored)
-├── docs/
-│   ├── DATA.md                # Comprehensive dataset audit findings & cleaning rules
-│   ├── PLAN.md                # System architecture, routing design, testing & deployment
-│   ├── INTERVIEW_NOTES.md     # Technical explanations & interview Q&As
-│   └── audit_results.json     # Detailed audit output artifact
-├── .gitignore                 # Python, OS, and large JSON file exclusions
-└── README.md                  # Project overview & milestone status
-```
+### Prerequisites
 
----
+- Python 3.12+
+- Node.js 18+ and npm
 
-## Quickstart (Milestone 0)
-
-### 1. Download & Verify Pinned Dataset
-
-The download script retrieves the dataset from the pinned Git commit (`e0c538a1e41ae5eace454d2818902e1065608e16`) and cryptographically verifies the SHA-256 hashes:
+### 1. Backend Setup
 
 ```bash
-# Download and verify
-python scripts/download_data.py
+# Optional: create and activate virtual environment
+python -m venv venv
+venv\Scripts\activate
 
-# Verify existing local files without downloading
-python scripts/download_data.py --verify-only
+# Install dependencies
+pip install fastapi uvicorn pydantic requests pytest hypothesis httpx
+
+# Start the FastAPI backend server
+python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-### 2. Run Data Audit
+The API will be available at `http://127.0.0.1:8000` (API documentation at `http://127.0.0.1:8000/docs`).
 
-Perform the programmatic audit on all records:
+### 2. Frontend Setup
 
 ```bash
-python scripts/audit_data.py
+cd frontend
+
+# Install frontend dependencies
+npm install
+
+# Start Vite development server
+npm run dev
 ```
 
-Audit results are automatically saved to `docs/audit_results.json` and documented in `docs/DATA.md`.
+The frontend application will be running at `http://localhost:5173`.
+
+### 3. Running Automated Tests
+
+```bash
+# Run complete test suite (all 21 automated regression tests)
+python -m pytest tests/test_routing.py -v
+
+# Run live system end-to-end verification script
+python scripts/verify_live_system.py
+```
 
 ---
 
-## Development Milestones Roadmap
+## Mandatory Regression Routes Verified
 
-- [x] **Milestone 0: Data Audit and Project Plan** (Completed)
-- [ ] **Milestone 1: Loader and Data Models** (Pydantic models, overnight/multi-day handling, unit tests)
-- [ ] **Milestone 2: Routing Engine** (Time-expanded Dijkstra baseline & RAPTOR round-based engine)
-- [ ] **Milestone 3: Testing and Benchmarking** (Hypothesis equivalence tests, 1,000 query benchmark)
-- [ ] **Milestone 4: FastAPI Backend** (REST endpoints, in-memory indexes, OpenAPI specs)
-- [ ] **Milestone 5: Connection Risk Assessment** (Transfer buffer heuristics)
-- [ ] **Milestone 6: React Frontend** (Vite, TypeScript, TailwindCSS, Leaflet route visualization)
-- [ ] **Milestone 7: Deployment & CI/CD** (Docker, Docker Compose, GitHub Actions)
-
----
-
-## License
-
-Original code licensed under the **MIT License**.
-Underlying Indian Railways dataset courtesy of **DataMeet** under **Creative Commons Zero 1.0 Universal (CC0)**.
+| Route | Origin | Destination | Direct Trains Verified | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **New Delhi -> Muzaffarpur** | `NDLS` | `MFP` | **6 direct trains** (12236, 12204, 12566, 12524, 12554, 12562) | ✅ Verified |
+| **Danapur -> Vijayawada** | `DNR` | `BZA` | **3 direct trains** (12577, 12296, 16360) + Connecting | ✅ Verified |
+| **Samastipur -> Vijayawada** | `SPJ` | `BZA` | **3 direct trains** (15228, 12577, 12521) + Connecting | ✅ Verified |
+| **Ranchi -> Vijayawada** | `RNC` | `BZA` | **1 direct train** (13351) + Connecting | ✅ Verified |

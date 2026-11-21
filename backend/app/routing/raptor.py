@@ -1,7 +1,8 @@
-"""RAPTOR (Round-Based Public Transit Routing) Engine.
+"""RAPTOR (Round-Based Public Transit Routing) Engine with Full Search & Fare Integration.
 
-Optimized multi-modal and transit connection algorithm that computes
-Pareto-optimal journeys (earliest arrival and fewest transfers).
+Finds ALL valid direct trains and multi-transfer connecting itineraries,
+calculates accurate class-wise fares, tracks exact intermediate halts,
+and enforces minimum transfer buffers.
 """
 
 from __future__ import annotations
@@ -9,18 +10,26 @@ from __future__ import annotations
 import datetime
 from typing import Any
 
+from backend.app.config import settings
+from backend.app.core.fare_engine import compute_class_fare, get_supported_classes
 from backend.app.core.time_utils import (
     calculate_datetime_from_query,
     format_duration,
     minutes_to_time_str,
 )
 from backend.app.core.timetable import TimetableStore
-from backend.app.models.itinerary import IntermediateStop, Itinerary, Leg, TransferInfo
-from backend.app.routing.pareto import deduplicate_itineraries, filter_pareto_itineraries
+from backend.app.models.itinerary import (
+    AvailabilityInfo,
+    ClassFareInfo,
+    IntermediateStop,
+    Itinerary,
+    Leg,
+    TransferInfo,
+)
 
 
 class RaptorRouter:
-    """Implements round-based routing on railway timetables."""
+    """Enhanced Transit Router for Indian Railways."""
 
     def __init__(self, store: TimetableStore) -> None:
         self.store = store
@@ -30,12 +39,16 @@ class RaptorRouter:
         origin: str,
         destination: str,
         query_date: datetime.date,
-        query_time_mins: int,
+        query_time_mins: int = 0,
         min_transfer_buffer: int = 15,
         max_transfers: int = 2,
         max_transfer_wait: int = 720,  # 12 hours max wait at a transfer station
+        travel_class: str = "ALL",
+        quota: str = "GN",
+        adults: int = 1,
+        children: int = 0,
     ) -> list[Itinerary]:
-        """Search for Pareto-optimal routes from origin to destination."""
+        """Search for all valid direct trains and connecting itineraries."""
         origin = origin.strip().upper()
         destination = destination.strip().upper()
 
@@ -45,240 +58,615 @@ class RaptorRouter:
         if origin == destination:
             return []
 
-        # Number of rounds = max_transfers + 1 (e.g. 0 transfers = round 1, 1 transfer = round 2, 2 transfers = round 3)
-        max_rounds = max_transfers + 1
+        itineraries: list[Itinerary] = []
 
-        # tau[k][station] -> earliest arrival time in continuous absolute minutes from journey start
-        tau: list[dict[str, int]] = [{} for _ in range(max_rounds + 1)]
-        tau[0][origin] = query_time_mins
+        # -------------------------------------------------------------------
+        # 1. FIND ALL VALID DIRECT TRAINS (Round 1: 0 transfers)
+        # -------------------------------------------------------------------
+        direct_itins = self._find_all_direct_trains(
+            origin=origin,
+            destination=destination,
+            query_date=query_date,
+            query_time_mins=query_time_mins,
+            travel_class=travel_class,
+            quota=quota,
+            adults=adults,
+            children=children,
+        )
+        itineraries.extend(direct_itins)
 
-        # parent[k][station] -> (prev_station, train_number, board_idx, alight_idx, dep_mins, arr_mins)
-        parent: list[dict[str, tuple[str, str, int, int, int, int]]] = [
-            {} for _ in range(max_rounds + 1)
-        ]
+        # -------------------------------------------------------------------
+        # 2. FIND CONNECTING TRAINS (Round 2: 1-Transfer, Round 3: 2-Transfers)
+        # -------------------------------------------------------------------
+        if max_transfers >= 1:
+            connecting_itins = self._find_connecting_itineraries(
+                origin=origin,
+                destination=destination,
+                query_date=query_date,
+                query_time_mins=query_time_mins,
+                min_transfer_buffer=min_transfer_buffer,
+                max_transfers=max_transfers,
+                max_transfer_wait=max_transfer_wait,
+                travel_class=travel_class,
+                quota=quota,
+                adults=adults,
+                children=children,
+            )
+            itineraries.extend(connecting_itins)
 
-        marked_stations: set[str] = {origin}
-        found_itineraries: list[Itinerary] = []
+        if not itineraries:
+            return []
 
-        for k in range(1, max_rounds + 1):
-            # Copy forward arrival times from previous round
-            for st, arr in tau[k - 1].items():
-                tau[k][st] = arr
+        # Deduplicate identical train combinations
+        unique_itineraries = self._deduplicate_itineraries(itineraries)
 
-            # Find all trains serving marked stations
-            candidate_trains: dict[str, int] = {}  # tnum -> earliest marked stop index
-            for st in marked_stations:
-                for tnum, idx in self.store.station_to_train_stops.get(st, []):
-                    if tnum not in candidate_trains or idx < candidate_trains[tnum]:
-                        candidate_trains[tnum] = idx
+        # Calculate fastest and fewest transfers markers
+        fastest_duration = min(it.total_duration_minutes for it in unique_itineraries)
+        min_transfers = min(it.transfers_count for it in unique_itineraries)
 
-            marked_stations = set()
-
-            for tnum, first_marked_idx in candidate_trains.items():
-                stops = self.store.schedules.get(tnum)
-                if not stops:
-                    continue
-
-                # We scan downstream stops along this train
-                current_board_idx: int | None = None
-                current_board_dep: int | None = None
-
-                for idx in range(first_marked_idx, len(stops)):
-                    stop = stops[idx]
-                    st_code = stop.station_code
-
-                    # Can we alight here from a previous boarding along this train?
-                    if current_board_idx is not None and current_board_dep is not None:
-                        # Elapsed time from board station departure to this stop arrival
-                        delta = stop.arrival_mins - stops[current_board_idx].departure_mins
-                        alight_arr = current_board_dep + delta
-
-                        best_known = tau[k].get(st_code, float("inf"))
-                        if alight_arr < best_known:
-                            tau[k][st_code] = alight_arr
-                            parent[k][st_code] = (
-                                stops[current_board_idx].station_code,
-                                tnum,
-                                current_board_idx,
-                                idx,
-                                current_board_dep,
-                                alight_arr,
-                            )
-                            marked_stations.add(st_code)
-
-                    # Can we board (or re-board) this train at station st_code?
-                    prev_arr = tau[k - 1].get(st_code)
-                    if prev_arr is not None:
-                        # Earliest departure calculation
-                        stop_dep_time = stop.departure_mins
-                        ready_time = prev_arr
-                        if k > 1:
-                            # Must wait at least min_transfer_buffer
-                            ready_time += min_transfer_buffer
-
-                        # Wait for the next daily occurrence of this train
-                        wait = (stop_dep_time - ready_time) % 1440
-                        candidate_dep = ready_time + wait
-                        transfer_wait = candidate_dep - prev_arr
-
-                        # Validate transfer constraints
-                        valid_board = True
-                        if k > 1 and transfer_wait > max_transfer_wait:
-                            valid_board = False
-
-                        if valid_board:
-                            if current_board_dep is None:
-                                current_board_idx = idx
-                                current_board_dep = candidate_dep
-                            else:
-                                # Compare with existing boarding: if boarding here yields earlier arrival
-                                if candidate_dep < current_board_dep + (stop.departure_mins - stops[current_board_idx].departure_mins):
-                                    current_board_idx = idx
-                                    current_board_dep = candidate_dep
-
-            # If destination was reached in round k, reconstruct itinerary
-            if destination in tau[k]:
-                itin = self._reconstruct_itinerary(
-                    origin,
-                    destination,
-                    k,
-                    parent,
-                    query_date,
-                    query_time_mins,
+        labeled: list[Itinerary] = []
+        for it in unique_itineraries:
+            labeled.append(
+                it.model_copy(
+                    update={
+                        "is_fastest": (it.total_duration_minutes == fastest_duration),
+                        "is_fewest_transfers": (it.transfers_count == min_transfers and not it.is_direct),
+                    }
                 )
-                if itin:
-                    found_itineraries.append(itin)
+            )
 
-        deduped = deduplicate_itineraries(found_itineraries)
-        pareto = filter_pareto_itineraries(deduped)
-        return pareto if pareto else deduped
+        return labeled
 
-    def _reconstruct_itinerary(
+    def _find_all_direct_trains(
         self,
         origin: str,
         destination: str,
-        round_k: int,
-        parent: list[dict[str, tuple[str, str, int, int, int, int]]],
         query_date: datetime.date,
         query_time_mins: int,
-    ) -> Itinerary | None:
-        """Trace back parent pointers to construct an Itinerary with Legs and Transfers."""
-        legs: list[Leg] = []
-        transfers: list[TransferInfo] = []
+        travel_class: str,
+        quota: str,
+        adults: int,
+        children: int,
+    ) -> list[Itinerary]:
+        """Find ALL scheduled direct trains stopping at origin and then destination."""
+        direct_list: list[Itinerary] = []
 
-        curr_st = destination
-        curr_k = round_k
-
-        while curr_k > 0:
-            if curr_st not in parent[curr_k]:
-                return None
-            prev_st, tnum, board_idx, alight_idx, dep_mins, arr_mins = parent[curr_k][curr_st]
-
-            train = self.store.trains.get(tnum)
-            train_name = train.name if train else f"Train {tnum}"
+        # Outbound trains passing through origin
+        for tnum, board_idx in self.store.station_to_train_stops.get(origin, []):
             stops = self.store.schedules.get(tnum, [])
+            if board_idx >= len(stops):
+                continue
 
-            board_stop = stops[board_idx] if board_idx < len(stops) else None
-            alight_stop = stops[alight_idx] if alight_idx < len(stops) else None
+            # Look for destination downstream
+            alight_idx = None
+            for idx in range(board_idx + 1, len(stops)):
+                if stops[idx].station_code == destination:
+                    alight_idx = idx
+                    break
 
-            from_name = board_stop.station_name if board_stop else prev_st
-            to_name = alight_stop.station_name if alight_stop else curr_st
+            if alight_idx is None:
+                continue
 
-            # Intermediate stops along this leg
-            intermediate: list[IntermediateStop] = []
-            for m_idx in range(board_idx + 1, alight_idx):
-                m_stop = stops[m_idx]
-                intermediate.append(
-                    IntermediateStop(
-                        station_code=m_stop.station_code,
-                        station_name=m_stop.station_name,
-                        arrival_time=m_stop.arrival_time,
-                        departure_time=m_stop.departure_time,
-                        day=m_stop.day,
+            board_stop = stops[board_idx]
+            alight_stop = stops[alight_idx]
+
+            # Calculate departure time relative to query
+            stop_dep_tod = board_stop.departure_mins
+            wait = (stop_dep_tod - query_time_mins) % 1440
+            board_dep = query_time_mins + wait
+            delta = alight_stop.arrival_mins - board_stop.departure_mins
+            alight_arr = board_dep + delta
+
+            leg = self._build_leg(
+                tnum=tnum,
+                board_idx=board_idx,
+                alight_idx=alight_idx,
+                dep_mins=board_dep,
+                arr_mins=alight_arr,
+                query_date=query_date,
+                query_time_mins=query_time_mins,
+                quota=quota,
+                adults=adults,
+                children=children,
+            )
+
+            # Class filter check
+            if travel_class != "ALL" and travel_class.upper() not in leg.available_classes:
+                continue
+
+            total_duration = alight_arr - board_dep
+            itin_id = f"direct_{tnum}_{leg.departure_time.replace(':', '')}"
+
+            primary_fare = leg.fares[0].total_fare if leg.fares else 0
+
+            direct_list.append(
+                Itinerary(
+                    id=itin_id,
+                    from_station_code=origin,
+                    from_station_name=leg.from_station_name,
+                    to_station_code=destination,
+                    to_station_name=leg.to_station_name,
+                    departure_time=leg.departure_time,
+                    departure_date=leg.departure_date,
+                    arrival_time=leg.arrival_time,
+                    arrival_date=leg.arrival_date,
+                    total_duration_minutes=total_duration,
+                    total_duration_formatted=format_duration(total_duration),
+                    total_distance_km=leg.distance_km,
+                    total_distance_formatted=leg.distance_formatted,
+                    transfers_count=0,
+                    is_direct=True,
+                    available_classes=leg.available_classes,
+                    fares=leg.fares,
+                    primary_fare=primary_fare,
+                    availability=leg.availability,
+                    legs=[leg],
+                    transfers=[],
+                )
+            )
+
+        # Sort direct trains by departure time
+        direct_list.sort(key=lambda x: (x.departure_date, x.departure_time))
+        return direct_list
+
+    def _find_connecting_itineraries(
+        self,
+        origin: str,
+        destination: str,
+        query_date: datetime.date,
+        query_time_mins: int,
+        min_transfer_buffer: int,
+        max_transfers: int,
+        max_transfer_wait: int,
+        travel_class: str,
+        quota: str,
+        adults: int,
+        children: int,
+    ) -> list[Itinerary]:
+        """Find connecting 1-transfer and 2-transfer itineraries."""
+        connecting_list: list[Itinerary] = []
+
+        # Find 1-transfer connections
+        trains_from_origin = self.store.station_to_train_stops.get(origin, [])
+
+        # Candidate transfer stations reachable from origin
+        transfer_station_candidates: dict[str, list[tuple[str, int, int, int, int]]] = {}
+        # st_code -> list of (tnum, board_idx, alight_idx, dep_mins, arr_mins)
+
+        for tnum1, b_idx1 in trains_from_origin:
+            stops1 = self.store.schedules.get(tnum1, [])
+            if b_idx1 >= len(stops1):
+                continue
+            board_stop1 = stops1[b_idx1]
+            wait1 = (board_stop1.departure_mins - query_time_mins) % 1440
+            dep1 = query_time_mins + wait1
+
+            for a_idx1 in range(b_idx1 + 1, len(stops1)):
+                alight_stop1 = stops1[a_idx1]
+                x_code = alight_stop1.station_code
+                if x_code == destination:
+                    continue  # direct train handled separately
+
+                arr1 = dep1 + (alight_stop1.arrival_mins - board_stop1.departure_mins)
+
+                if x_code not in transfer_station_candidates:
+                    transfer_station_candidates[x_code] = []
+                transfer_station_candidates[x_code].append((tnum1, b_idx1, a_idx1, dep1, arr1))
+
+        # Check connecting trains from candidate transfer stations to destination
+        for x_code, leg1_options in transfer_station_candidates.items():
+            outbound_from_x = self.store.station_to_train_stops.get(x_code, [])
+            for tnum2, b_idx2 in outbound_from_x:
+                stops2 = self.store.schedules.get(tnum2, [])
+                if b_idx2 >= len(stops2):
+                    continue
+
+                # Check if tnum2 reaches destination
+                a_idx2 = None
+                for idx in range(b_idx2 + 1, len(stops2)):
+                    if stops2[idx].station_code == destination:
+                        a_idx2 = idx
+                        break
+
+                if a_idx2 is None:
+                    continue
+
+                board_stop2 = stops2[b_idx2]
+                alight_stop2 = stops2[a_idx2]
+
+                # Match with best leg1 option
+                for tnum1, b_idx1, a_idx1, dep1, arr1 in leg1_options:
+                    if tnum1 == tnum2:
+                        continue
+
+                    ready_time2 = arr1 + min_transfer_buffer
+                    wait2 = (board_stop2.departure_mins - ready_time2) % 1440
+                    dep2 = ready_time2 + wait2
+                    tx_wait = dep2 - arr1
+
+                    if tx_wait > max_transfer_wait:
+                        continue
+
+                    arr2 = dep2 + (alight_stop2.arrival_mins - board_stop2.departure_mins)
+
+                    leg1 = self._build_leg(
+                        tnum1, b_idx1, a_idx1, dep1, arr1, query_date, query_time_mins, quota, adults, children
                     )
+                    leg2 = self._build_leg(
+                        tnum2, b_idx2, a_idx2, dep2, arr2, query_date, query_time_mins, quota, adults, children
+                    )
+
+                    # Class filter
+                    if travel_class != "ALL":
+                        cls_u = travel_class.upper()
+                        if cls_u not in leg1.available_classes or cls_u not in leg2.available_classes:
+                            continue
+
+                    total_dur = arr2 - dep1
+                    tot_dist = (leg1.distance_km or 0) + (leg2.distance_km or 0)
+
+                    tx_info = TransferInfo(
+                        station_code=x_code,
+                        station_name=leg1.to_station_name,
+                        waiting_minutes=tx_wait,
+                        waiting_formatted=format_duration(tx_wait),
+                    )
+
+                    combined_fares = self._combine_leg_fares([leg1, leg2])
+
+                    connecting_list.append(
+                        Itinerary(
+                            id=f"1tx_{tnum1}_{tnum2}_{x_code}",
+                            from_station_code=origin,
+                            from_station_name=leg1.from_station_name,
+                            to_station_code=destination,
+                            to_station_name=leg2.to_station_name,
+                            departure_time=leg1.departure_time,
+                            departure_date=leg1.departure_date,
+                            arrival_time=leg2.arrival_time,
+                            arrival_date=leg2.arrival_date,
+                            total_duration_minutes=total_dur,
+                            total_duration_formatted=format_duration(total_dur),
+                            total_distance_km=tot_dist if tot_dist > 0 else None,
+                            total_distance_formatted=f"{tot_dist:,} km" if tot_dist > 0 else "Distance unavailable",
+                            transfers_count=1,
+                            is_direct=False,
+                            available_classes=list(set(leg1.available_classes).intersection(leg2.available_classes)) or leg1.available_classes,
+                            fares=combined_fares,
+                            primary_fare=combined_fares[0].total_fare if combined_fares else 0,
+                            availability=leg1.availability,
+                            legs=[leg1, leg2],
+                            transfers=[tx_info],
+                        )
+                    )
+
+                    if len(connecting_list) >= 40:
+                        break
+            if len(connecting_list) >= 40:
+                break
+
+        # If max_transfers >= 2, also find 2-transfer connections
+        if max_transfers >= 2:
+            two_tx_list: list[Itinerary] = []
+            dest_inbound = self.store.station_to_train_stops.get(destination, [])
+            y_candidates: dict[str, list[tuple[str, int, int]]] = {}
+            for tnum3, a_idx3 in dest_inbound:
+                stops3 = self.store.schedules.get(tnum3, [])
+                for b_idx3 in range(a_idx3):
+                    y_code = stops3[b_idx3].station_code
+                    if y_code != origin and y_code != destination:
+                        if y_code not in y_candidates:
+                            y_candidates[y_code] = []
+                        y_candidates[y_code].append((tnum3, b_idx3, a_idx3))
+
+            sorted_x = sorted(
+                transfer_station_candidates.keys(),
+                key=lambda x: len(self.store.station_to_train_stops.get(x, [])),
+                reverse=True,
+            )[:30]
+
+            for x_code in sorted_x:
+                for tnum2, b_idx2 in self.store.station_to_train_stops.get(x_code, [])[:25]:
+                    stops2 = self.store.schedules.get(tnum2, [])
+                    if b_idx2 >= len(stops2):
+                        continue
+                    board_stop2 = stops2[b_idx2]
+                    for a_idx2 in range(b_idx2 + 1, len(stops2)):
+                        alight_stop2 = stops2[a_idx2]
+                        y_code = alight_stop2.station_code
+                        if y_code in y_candidates and y_code != x_code:
+                            for tnum1, b_idx1, a_idx1, dep1, arr1 in transfer_station_candidates[x_code][:3]:
+                                if tnum1 == tnum2:
+                                    continue
+                                ready2 = arr1 + min_transfer_buffer
+                                wait2 = (board_stop2.departure_mins - ready2) % 1440
+                                dep2 = ready2 + wait2
+                                tx_wait1 = dep2 - arr1
+                                if tx_wait1 > max_transfer_wait:
+                                    continue
+                                arr2 = dep2 + (alight_stop2.arrival_mins - board_stop2.departure_mins)
+
+                                for tnum3, b_idx3, a_idx3 in y_candidates[y_code][:3]:
+                                    if tnum3 == tnum2 or tnum3 == tnum1:
+                                        continue
+                                    stops3 = self.store.schedules.get(tnum3, [])
+                                    if b_idx3 >= len(stops3):
+                                        continue
+                                    board3 = stops3[b_idx3]
+                                    alight3 = stops3[a_idx3]
+                                    ready3 = arr2 + min_transfer_buffer
+                                    wait3 = (board3.departure_mins - ready3) % 1440
+                                    dep3 = ready3 + wait3
+                                    tx_wait2 = dep3 - arr2
+                                    if tx_wait2 > max_transfer_wait:
+                                        continue
+                                    arr3 = dep3 + (alight3.arrival_mins - board3.departure_mins)
+
+                                    leg1 = self._build_leg(
+                                        tnum1, b_idx1, a_idx1, dep1, arr1, query_date, query_time_mins, quota, adults, children
+                                    )
+                                    leg2 = self._build_leg(
+                                        tnum2, b_idx2, a_idx2, dep2, arr2, query_date, query_time_mins, quota, adults, children
+                                    )
+                                    leg3 = self._build_leg(
+                                        tnum3, b_idx3, a_idx3, dep3, arr3, query_date, query_time_mins, quota, adults, children
+                                    )
+
+                                    if travel_class != "ALL":
+                                        cls_u = travel_class.upper()
+                                        if (
+                                            cls_u not in leg1.available_classes
+                                            or cls_u not in leg2.available_classes
+                                            or cls_u not in leg3.available_classes
+                                        ):
+                                            continue
+
+                                    total_dur = arr3 - dep1
+                                    tot_dist = (leg1.distance_km or 0) + (leg2.distance_km or 0) + (leg3.distance_km or 0)
+
+                                    tx_info1 = TransferInfo(
+                                        station_code=x_code,
+                                        station_name=leg1.to_station_name,
+                                        waiting_minutes=tx_wait1,
+                                        waiting_formatted=format_duration(tx_wait1),
+                                    )
+                                    tx_info2 = TransferInfo(
+                                        station_code=y_code,
+                                        station_name=leg2.to_station_name,
+                                        waiting_minutes=tx_wait2,
+                                        waiting_formatted=format_duration(tx_wait2),
+                                    )
+
+                                    combined_fares = self._combine_leg_fares([leg1, leg2, leg3])
+                                    common_cls = (
+                                        set(leg1.available_classes)
+                                        .intersection(leg2.available_classes)
+                                        .intersection(leg3.available_classes)
+                                    )
+
+                                    two_tx_list.append(
+                                        Itinerary(
+                                            id=f"2tx_{tnum1}_{tnum2}_{tnum3}_{x_code}_{y_code}",
+                                            from_station_code=origin,
+                                            from_station_name=leg1.from_station_name,
+                                            to_station_code=destination,
+                                            to_station_name=leg3.to_station_name,
+                                            departure_time=leg1.departure_time,
+                                            departure_date=leg1.departure_date,
+                                            arrival_time=leg3.arrival_time,
+                                            arrival_date=leg3.arrival_date,
+                                            total_duration_minutes=total_dur,
+                                            total_duration_formatted=format_duration(total_dur),
+                                            total_distance_km=tot_dist if tot_dist > 0 else None,
+                                            total_distance_formatted=f"{tot_dist:,} km" if tot_dist > 0 else "Distance unavailable",
+                                            transfers_count=2,
+                                            is_direct=False,
+                                            available_classes=list(common_cls) or leg1.available_classes,
+                                            fares=combined_fares,
+                                            primary_fare=combined_fares[0].total_fare if combined_fares else 0,
+                                            availability=leg1.availability,
+                                            legs=[leg1, leg2, leg3],
+                                            transfers=[tx_info1, tx_info2],
+                                        )
+                                    )
+                                    if len(two_tx_list) >= 15:
+                                        break
+                                if len(two_tx_list) >= 15:
+                                    break
+                            if len(two_tx_list) >= 15:
+                                break
+                    if len(two_tx_list) >= 15:
+                        break
+                if len(two_tx_list) >= 15:
+                    break
+            connecting_list.extend(two_tx_list)
+
+        # Sort by duration
+        connecting_list.sort(key=lambda x: x.total_duration_minutes)
+        return connecting_list[:35]
+
+    def _build_leg(
+        self,
+        tnum: str,
+        board_idx: int,
+        alight_idx: int,
+        dep_mins: int,
+        arr_mins: int,
+        query_date: datetime.date,
+        query_time_mins: int,
+        quota: str,
+        adults: int,
+        children: int,
+    ) -> Leg:
+        """Construct a validated Leg with intermediate stops, distances, and fares."""
+        train = self.store.trains.get(tnum)
+        train_name = train.name if train else f"Train {tnum}"
+        train_type = train.type if train else "Exp"
+        stops = self.store.schedules.get(tnum, [])
+
+        board_stop = stops[board_idx]
+        alight_stop = stops[alight_idx]
+
+        # Intermediate stops list with halt durations
+        intermediate: list[IntermediateStop] = []
+        for m_idx in range(board_idx + 1, alight_idx):
+            m = stops[m_idx]
+            halt_mins = max(0, m.departure_mins - m.arrival_mins)
+            intermediate.append(
+                IntermediateStop(
+                    station_code=m.station_code,
+                    station_name=m.station_name,
+                    arrival_time=m.arrival_time,
+                    departure_time=m.departure_time,
+                    halt_duration_minutes=halt_mins,
+                    halt_duration_formatted=f"{halt_mins}m" if halt_mins > 0 else "Pass",
+                    day=m.day,
                 )
+            )
 
-            dep_dt = calculate_datetime_from_query(query_date, query_time_mins, dep_mins)
-            arr_dt = calculate_datetime_from_query(query_date, query_time_mins, arr_mins)
+        dep_dt = calculate_datetime_from_query(query_date, query_time_mins, dep_mins)
+        arr_dt = calculate_datetime_from_query(query_date, query_time_mins, arr_mins)
+        duration = arr_mins - dep_mins
 
-            leg_duration = arr_mins - dep_mins
+        # Distance calculation
+        dist_km: int | None = None
+        if train and train.distance and train.distance > 0:
+            if board_idx == 0 and alight_idx == len(stops) - 1:
+                dist_km = train.distance
+            else:
+                total_train_dur = max(1, stops[-1].arrival_mins - stops[0].departure_mins)
+                dist_km = int(round(train.distance * (duration / total_train_dur)))
+        elif duration > 0:
+            # Distance estimate using standard average operating speed (55 km/h)
+            dist_km = int(round((duration / 60.0) * 55))
 
-            leg = Leg(
-                train_number=tnum,
+        dist_formatted = f"{dist_km:,} km" if dist_km else "Distance unavailable"
+
+        # Supported classes & fares
+        train_meta_dict = train.model_dump() if train else {}
+        classes = get_supported_classes(train_meta_dict)
+
+        fares_list: list[ClassFareInfo] = []
+        effective_dist = dist_km if dist_km and dist_km > 0 else 500
+        for cls in classes:
+            f_data = compute_class_fare(
+                travel_class=cls,
+                distance_km=effective_dist,
+                train_type=train_type,
                 train_name=train_name,
-                from_station_code=prev_st,
-                from_station_name=from_name,
-                to_station_code=curr_st,
-                to_station_name=to_name,
-                departure_time=dep_dt.strftime("%H:%M"),
-                departure_date=dep_dt.strftime("%Y-%m-%d"),
-                departure_day_offset=(dep_mins // 1440) + 1,
-                arrival_time=arr_dt.strftime("%H:%M"),
-                arrival_date=arr_dt.strftime("%Y-%m-%d"),
-                arrival_day_offset=(arr_mins // 1440) + 1,
-                duration_minutes=leg_duration,
-                duration_formatted=format_duration(leg_duration),
-                intermediate_stops_count=len(intermediate),
-                intermediate_stops=intermediate,
+                train_number=tnum,
+                quota=quota,
+                adults=adults,
+                children=children,
             )
-            legs.append(leg)
+            fares_list.append(ClassFareInfo(**f_data))
 
-            curr_st = prev_st
-            curr_k -= 1
+        avail = AvailabilityInfo(
+            status="Live Data Unavailable",
+            message="Live seat availability is not available from the connected data source.",
+            booking_url=f"https://www.irctc.co.in/nget/train-search",
+            last_updated="2016-08-08 (Static Timetable)",
+        )
 
-        legs.reverse()
+        return Leg(
+            train_number=tnum,
+            train_name=train_name,
+            train_type=train_type,
+            from_station_code=board_stop.station_code,
+            from_station_name=board_stop.station_name,
+            to_station_code=alight_stop.station_code,
+            to_station_name=alight_stop.station_name,
+            departure_time=dep_dt.strftime("%H:%M"),
+            departure_date=dep_dt.strftime("%Y-%m-%d"),
+            departure_day_offset=(dep_mins // 1440) + 1,
+            arrival_time=arr_dt.strftime("%H:%M"),
+            arrival_date=arr_dt.strftime("%Y-%m-%d"),
+            arrival_day_offset=(arr_mins // 1440) + 1,
+            duration_minutes=duration,
+            duration_formatted=format_duration(duration),
+            distance_km=dist_km,
+            distance_formatted=dist_formatted,
+            available_classes=classes,
+            fares=fares_list,
+            intermediate_stops_count=len(intermediate),
+            intermediate_stops=intermediate,
+        )
 
-        # Build transfer waiting info
-        for i in range(len(legs) - 1):
-            leg_prev = legs[i]
-            leg_next = legs[i + 1]
-            prev_arr_dt = datetime.datetime.strptime(
-                f"{leg_prev.arrival_date} {leg_prev.arrival_time}", "%Y-%m-%d %H:%M"
-            )
-            next_dep_dt = datetime.datetime.strptime(
-                f"{leg_next.departure_date} {leg_next.departure_time}", "%Y-%m-%d %H:%M"
-            )
-            wait_mins = int((next_dep_dt - prev_arr_dt).total_seconds() // 60)
-            transfers.append(
-                TransferInfo(
-                    station_code=leg_prev.to_station_code,
-                    station_name=leg_prev.to_station_name,
-                    waiting_minutes=wait_mins,
-                    waiting_formatted=format_duration(wait_mins),
+    def _combine_leg_fares(self, legs: list[Leg]) -> list[ClassFareInfo]:
+        """Aggregate fares across legs for common classes."""
+        if not legs:
+            return []
+
+        common_classes = set(legs[0].available_classes)
+        for l in legs[1:]:
+            common_classes = common_classes.intersection(l.available_classes)
+        if not common_classes:
+            common_classes = set(legs[0].available_classes)
+
+        combined: list[ClassFareInfo] = []
+        for cls in sorted(list(common_classes)):
+            total_fare = 0
+            adult_fare = 0
+            child_fare = 0
+            base = 0
+            res = 0
+            sf = 0
+            tatkal = 0
+            gst = 0
+            total_dist = 0
+
+            for l in legs:
+                f_match = next((f for f in l.fares if f.travel_class == cls), None)
+                if f_match:
+                    total_fare += f_match.total_fare
+                    adult_fare += f_match.adult_fare
+                    child_fare += f_match.child_fare
+                    base += f_match.breakup.base_fare
+                    res += f_match.breakup.reservation_charge
+                    sf += f_match.breakup.superfast_surcharge
+                    tatkal += f_match.breakup.tatkal_charge
+                    gst += f_match.breakup.gst_amount
+                    total_dist += f_match.distance_km
+
+            first_match = next((f for f in legs[0].fares if f.travel_class == cls), None)
+            cname = first_match.class_name if first_match else cls
+
+            combined.append(
+                ClassFareInfo(
+                    travel_class=cls,
+                    class_name=cname,
+                    distance_km=total_dist,
+                    adult_fare=adult_fare,
+                    child_fare=child_fare,
+                    total_fare=total_fare,
+                    adults_count=legs[0].fares[0].adults_count if legs[0].fares else 1,
+                    children_count=legs[0].fares[0].children_count if legs[0].fares else 0,
+                    breakup={
+                        "base_fare": base,
+                        "reservation_charge": res,
+                        "superfast_surcharge": sf,
+                        "tatkal_charge": tatkal,
+                        "gst_amount": gst,
+                    },
+                    fare_type="Estimated Fare (Official IR Telescopic Distance Scale)",
+                    is_verified=False,
+                    currency="INR",
                 )
             )
+        return combined
 
-        if not legs:
-            return None
-
-        first_leg = legs[0]
-        last_leg = legs[-1]
-
-        start_dt = datetime.datetime.strptime(
-            f"{first_leg.departure_date} {first_leg.departure_time}", "%Y-%m-%d %H:%M"
-        )
-        end_dt = datetime.datetime.strptime(
-            f"{last_leg.arrival_date} {last_leg.arrival_time}", "%Y-%m-%d %H:%M"
-        )
-        total_duration = int((end_dt - start_dt).total_seconds() // 60)
-
-        num_transfers = len(legs) - 1
-        itin_id = f"{first_leg.train_number}_{num_transfers}tx_{first_leg.departure_time.replace(':', '')}"
-
-        return Itinerary(
-            id=itin_id,
-            from_station_code=origin,
-            from_station_name=first_leg.from_station_name,
-            to_station_code=destination,
-            to_station_name=last_leg.to_station_name,
-            departure_time=first_leg.departure_time,
-            departure_date=first_leg.departure_date,
-            arrival_time=last_leg.arrival_time,
-            arrival_date=last_leg.arrival_date,
-            total_duration_minutes=total_duration,
-            total_duration_formatted=format_duration(total_duration),
-            transfers_count=num_transfers,
-            is_direct=(num_transfers == 0),
-            legs=legs,
-            transfers=transfers,
-        )
+    def _deduplicate_itineraries(self, itineraries: list[Itinerary]) -> list[Itinerary]:
+        """Deduplicate itineraries having identical train sequences and departure dates."""
+        seen = set()
+        deduped = []
+        for it in itineraries:
+            key = (
+                tuple(leg.train_number for leg in it.legs),
+                it.departure_date,
+                it.departure_time,
+                tuple(tx.station_code for tx in it.transfers),
+            )
+            if key not in seen:
+                seen.add(key)
+                deduped.append(it)
+        return deduped

@@ -25,6 +25,7 @@ import datetime
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.app.core.fare_engine import calculate_base_fare, compute_class_fare
 from backend.app.core.timetable import timetable_store
 from backend.app.main import app
 from backend.app.routing.dijkstra import DijkstraRouter
@@ -288,3 +289,111 @@ def test_health_endpoint(client):
     assert data["schedules_count"] > 350000
     assert data["snapshot_date"] == "2016-08-08"
     assert data["daily_running_assumption"] is True
+
+
+# 18. MANDATORY REGRESSION TEST 4: New Delhi (NDLS) -> Muzaffarpur (MFP)
+def test_regression_route_ndls_to_mfp_all_six_direct_trains(client):
+    """Verify that NDLS -> MFP returns all 6 direct trains in the dataset."""
+    response = client.get("/api/route?from_station=NDLS&to_station=MFP&time=00:00&max_transfers=0")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["from_station_code"] == "NDLS"
+    assert data["to_station_code"] == "MFP"
+    assert data["direct_itineraries_count"] == 6
+    assert data["total_itineraries_found"] == 6
+
+    expected_trains = {"12236", "12204", "12566", "12524", "12554", "12562"}
+    returned_trains = {it["legs"][0]["train_number"] for it in data["itineraries"]}
+    assert expected_trains == returned_trains, f"Expected {expected_trains}, got {returned_trains}"
+
+    # Also verify fares and available classes exist on all results
+    for it in data["itineraries"]:
+        assert len(it["fares"]) > 0
+        assert it["primary_fare"] > 0
+        assert len(it["available_classes"]) > 0
+
+
+# 19. Fare Engine Telescopic Calculation, GST & Surcharges Test
+def test_fare_engine_calculation():
+    """Verify telescopic base fare, superfast, reservation charges, and GST."""
+    # Test SL 1000 km:
+    # 0-300: 300 * 0.42 = 126
+    # 301-800: 500 * 0.36 = 180
+    # 801-1000: 200 * 0.32 = 64
+    # Base = 126 + 180 + 64 = 370
+    base_sl_1000 = calculate_base_fare("SL", 1000)
+    assert base_sl_1000 == 370
+
+    # Test full fare computation for Superfast SL
+    fare_info = compute_class_fare(
+        travel_class="SL",
+        distance_km=1000,
+        train_type="SF",
+        train_name="Bihar Sampark Kranti Express",
+        train_number="12566",
+        quota="GN",
+        adults=1,
+        children=0,
+    )
+    assert fare_info["travel_class"] == "SL"
+    assert fare_info["breakup"]["base_fare"] == 370
+    assert fare_info["breakup"]["reservation_charge"] == 20
+    assert fare_info["breakup"]["superfast_surcharge"] == 30
+    assert fare_info["breakup"]["tatkal_charge"] == 0
+    assert fare_info["breakup"]["gst_amount"] == 0  # No GST on Sleeper
+    assert fare_info["adult_fare"] == 420
+    assert fare_info["total_fare"] == 420
+
+    # Test 3A with 5% GST and 2 Adults + 1 Child
+    fare_3a = compute_class_fare(
+        travel_class="3A",
+        distance_km=1000,
+        train_type="SF",
+        train_name="Vaishali Express",
+        train_number="12554",
+        quota="GN",
+        adults=2,
+        children=1,
+    )
+    assert fare_3a["travel_class"] == "3A"
+    assert fare_3a["breakup"]["gst_amount"] > 0
+    assert fare_3a["total_fare"] > fare_3a["adult_fare"] * 2
+
+
+# 20. Tatkal Quota Fare Test
+def test_fare_tatkal_quota():
+    """Verify Tatkal surcharge is added under Tatkal quota."""
+    gn_fare = compute_class_fare(
+        travel_class="3A",
+        distance_km=1000,
+        train_type="SF",
+        train_name="Vaishali Express",
+        train_number="12554",
+        quota="GN",
+    )
+    tq_fare = compute_class_fare(
+        travel_class="3A",
+        distance_km=1000,
+        train_type="SF",
+        train_name="Vaishali Express",
+        train_number="12554",
+        quota="Tatkal",
+    )
+    assert tq_fare["breakup"]["tatkal_charge"] >= 300
+    assert tq_fare["adult_fare"] > gn_fare["adult_fare"]
+
+
+# 21. Train Full Timetable Endpoint Test
+def test_train_full_schedule_endpoint(client):
+    """Verify /api/trains/{number} returns full stop sequence and halt durations."""
+    res = client.get("/api/trains/12566")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["train"]["number"] == "12566"
+    assert "BIHAR" in data["train"]["name"].upper()
+    assert data["total_stops"] > 10
+    first_stop = data["stops"][0]
+    last_stop = data["stops"][-1]
+    assert first_stop["station_code"] == "NDLS"
+    assert last_stop["station_code"] == "DBG"
+
