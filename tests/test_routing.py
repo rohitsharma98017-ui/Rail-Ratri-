@@ -397,3 +397,39 @@ def test_train_full_schedule_endpoint(client):
     assert first_stop["station_code"] == "NDLS"
     assert last_stop["station_code"] == "DBG"
 
+
+# 22. Accurate Multi-Day Timing Verification (No Inflation on Passing-Time Glitches)
+def test_accurate_multiday_timings(raptor):
+    """Verify 12296, 12577, 15228, and 13351 compute true schedule durations (not inflated by +24h/+144h)."""
+    q_date = datetime.date(2026, 12, 11)
+
+    # 12296 DNR -> BZA should be ~33h53m (2033 mins), not ~57h
+    res_dnr = raptor.search("DNR", "BZA", q_date, query_time_mins=0, max_transfers=0)
+    t_12296 = next(it for it in res_dnr if it.legs[0].train_number == "12296")
+    assert t_12296.total_duration_minutes == 2033
+
+    # 15228 SPJ -> BZA should be ~36h20m (2180 mins) and 12577 ~38h00m (2280 mins)
+    res_spj = raptor.search("SPJ", "BZA", q_date, query_time_mins=0, max_transfers=0)
+    t_15228 = next(it for it in res_spj if it.legs[0].train_number == "15228")
+    t_12577 = next(it for it in res_spj if it.legs[0].train_number == "12577")
+    assert t_15228.total_duration_minutes == 2180
+    assert t_12577.total_duration_minutes == 2280
+
+    # 13351 RNC -> BZA should be ~26h20m (1580 mins)
+    res_rnc = raptor.search("RNC", "BZA", q_date, query_time_mins=0, max_transfers=0)
+    t_13351 = next(it for it in res_rnc if it.legs[0].train_number == "13351")
+    assert t_13351.total_duration_minutes == 1580
+    assert len(t_13351.legs[0].route_path) >= 2
+
+
+# 23. Connecting Trains Exclude Redundant Direct-Train Reboarding
+def test_connecting_trains_exclude_direct_trains(raptor):
+    """Verify connecting options never include legs on trains that already run direct."""
+    q_date = datetime.date(2026, 12, 11)
+    res = raptor.search("RNC", "BZA", q_date, query_time_mins=0, min_transfer_buffer=15, max_transfers=2)
+    connecting = [it for it in res if not it.is_direct]
+    for it in connecting:
+        for leg in it.legs:
+            assert leg.train_number != "13351"
+
+

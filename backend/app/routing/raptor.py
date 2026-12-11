@@ -79,6 +79,7 @@ class RaptorRouter:
         # 2. FIND CONNECTING TRAINS (Round 2: 1-Transfer, Round 3: 2-Transfers)
         # -------------------------------------------------------------------
         if max_transfers >= 1:
+            direct_train_numbers = {leg.train_number for it in direct_itins for leg in it.legs}
             connecting_itins = self._find_connecting_itineraries(
                 origin=origin,
                 destination=destination,
@@ -91,6 +92,8 @@ class RaptorRouter:
                 quota=quota,
                 adults=adults,
                 children=children,
+                direct_train_numbers=direct_train_numbers,
+                direct_itins=direct_itins,
             )
             itineraries.extend(connecting_itins)
 
@@ -209,6 +212,14 @@ class RaptorRouter:
         direct_list.sort(key=lambda x: (x.departure_date, x.departure_time))
         return direct_list
 
+    @staticmethod
+    def _is_real_halt(stops: list[Any], idx: int) -> bool:
+        """Return True if the train genuinely halts (or originates/terminates) at this stop."""
+        if idx == 0 or idx == len(stops) - 1:
+            return True
+        stop = stops[idx]
+        return stop.departure_mins > stop.arrival_mins
+
     def _find_connecting_itineraries(
         self,
         origin: str,
@@ -222,9 +233,23 @@ class RaptorRouter:
         quota: str,
         adults: int,
         children: int,
+        direct_train_numbers: set[str] | None = None,
+        direct_itins: list[Itinerary] | None = None,
     ) -> list[Itinerary]:
-        """Find connecting 1-transfer and 2-transfer itineraries."""
+        """Find connecting 1-transfer and 2-transfer itineraries via genuine halt stations."""
         connecting_list: list[Itinerary] = []
+        direct_nums = direct_train_numbers or set()
+
+        # Precompute direct train [dep_mins, arr_mins] windows to filter strictly dominated connections
+        direct_windows: list[tuple[int, int]] = []
+        if direct_itins:
+            for d_it in direct_itins:
+                # Recompute minute offset relative to query_date 00:00
+                d_dep_date = datetime.date.fromisoformat(d_it.departure_date)
+                d_day_off = (d_dep_date - query_date).days
+                d_hh, d_mm = map(int, d_it.departure_time.split(":"))
+                d_dep_abs = d_day_off * 1440 + d_hh * 60 + d_mm
+                direct_windows.append((d_dep_abs, d_dep_abs + d_it.total_duration_minutes))
 
         # Find 1-transfer connections
         trains_from_origin = self.store.station_to_train_stops.get(origin, [])
@@ -234,6 +259,8 @@ class RaptorRouter:
         # st_code -> list of (tnum, board_idx, alight_idx, dep_mins, arr_mins)
 
         for tnum1, b_idx1 in trains_from_origin:
+            if tnum1 in direct_nums:
+                continue
             stops1 = self.store.schedules.get(tnum1, [])
             if b_idx1 >= len(stops1):
                 continue
@@ -242,9 +269,11 @@ class RaptorRouter:
             dep1 = query_time_mins + wait1
 
             for a_idx1 in range(b_idx1 + 1, len(stops1)):
+                if not self._is_real_halt(stops1, a_idx1):
+                    continue
                 alight_stop1 = stops1[a_idx1]
                 x_code = alight_stop1.station_code
-                if x_code == destination:
+                if x_code == destination or x_code == origin:
                     continue  # direct train handled separately
 
                 arr1 = dep1 + (alight_stop1.arrival_mins - board_stop1.departure_mins)
@@ -254,11 +283,21 @@ class RaptorRouter:
                 transfer_station_candidates[x_code].append((tnum1, b_idx1, a_idx1, dep1, arr1))
 
         # Check connecting trains from candidate transfer stations to destination
-        for x_code, leg1_options in transfer_station_candidates.items():
+        # Prioritize major rail junctions with more train connectivity
+        sorted_x_1tx = sorted(
+            transfer_station_candidates.keys(),
+            key=lambda x: len(self.store.station_to_train_stops.get(x, [])),
+            reverse=True,
+        )
+
+        for x_code in sorted_x_1tx:
+            leg1_options = transfer_station_candidates[x_code]
             outbound_from_x = self.store.station_to_train_stops.get(x_code, [])
             for tnum2, b_idx2 in outbound_from_x:
+                if tnum2 in direct_nums:
+                    continue
                 stops2 = self.store.schedules.get(tnum2, [])
-                if b_idx2 >= len(stops2):
+                if b_idx2 >= len(stops2) or not self._is_real_halt(stops2, b_idx2):
                     continue
 
                 # Check if tnum2 reaches destination
@@ -274,7 +313,7 @@ class RaptorRouter:
                 board_stop2 = stops2[b_idx2]
                 alight_stop2 = stops2[a_idx2]
 
-                # Match with best leg1 option
+                # Match with leg1 option
                 for tnum1, b_idx1, a_idx1, dep1, arr1 in leg1_options:
                     if tnum1 == tnum2:
                         continue
@@ -288,6 +327,10 @@ class RaptorRouter:
                         continue
 
                     arr2 = dep2 + (alight_stop2.arrival_mins - board_stop2.departure_mins)
+
+                    # Skip connections strictly dominated by a direct train
+                    if any(d_dep >= dep1 and d_arr <= arr2 for d_dep, d_arr in direct_windows):
+                        continue
 
                     leg1 = self._build_leg(
                         tnum1, b_idx1, a_idx1, dep1, arr1, query_date, query_time_mins, quota, adults, children
@@ -351,8 +394,12 @@ class RaptorRouter:
             dest_inbound = self.store.station_to_train_stops.get(destination, [])
             y_candidates: dict[str, list[tuple[str, int, int]]] = {}
             for tnum3, a_idx3 in dest_inbound:
+                if tnum3 in direct_nums:
+                    continue
                 stops3 = self.store.schedules.get(tnum3, [])
                 for b_idx3 in range(a_idx3):
+                    if not self._is_real_halt(stops3, b_idx3):
+                        continue
                     y_code = stops3[b_idx3].station_code
                     if y_code != origin and y_code != destination:
                         if y_code not in y_candidates:
@@ -367,11 +414,15 @@ class RaptorRouter:
 
             for x_code in sorted_x:
                 for tnum2, b_idx2 in self.store.station_to_train_stops.get(x_code, [])[:25]:
+                    if tnum2 in direct_nums:
+                        continue
                     stops2 = self.store.schedules.get(tnum2, [])
-                    if b_idx2 >= len(stops2):
+                    if b_idx2 >= len(stops2) or not self._is_real_halt(stops2, b_idx2):
                         continue
                     board_stop2 = stops2[b_idx2]
                     for a_idx2 in range(b_idx2 + 1, len(stops2)):
+                        if not self._is_real_halt(stops2, a_idx2):
+                            continue
                         alight_stop2 = stops2[a_idx2]
                         y_code = alight_stop2.station_code
                         if y_code in y_candidates and y_code != x_code:
@@ -401,6 +452,8 @@ class RaptorRouter:
                                     if tx_wait2 > max_transfer_wait:
                                         continue
                                     arr3 = dep3 + (alight3.arrival_mins - board3.departure_mins)
+                                    if any(d_dep >= dep1 and d_arr <= arr3 for d_dep, d_arr in direct_windows):
+                                        continue
 
                                     leg1 = self._build_leg(
                                         tnum1, b_idx1, a_idx1, dep1, arr1, query_date, query_time_mins, quota, adults, children
@@ -507,13 +560,22 @@ class RaptorRouter:
         board_stop = stops[board_idx]
         alight_stop = stops[alight_idx]
 
-        # Intermediate stops list with halt durations
-        intermediate: list[IntermediateStop] = []
-        for m_idx in range(board_idx + 1, alight_idx):
+        # Intermediate stops list (commercial halts preferred; fallback to all stops if 0 commercial halts recorded)
+        all_intermediate: list[IntermediateStop] = []
+        commercial_intermediate: list[IntermediateStop] = []
+        route_coords: list[tuple[float, float]] = []
+
+        for m_idx in range(board_idx, alight_idx + 1):
             m = stops[m_idx]
-            halt_mins = max(0, m.departure_mins - m.arrival_mins)
-            intermediate.append(
-                IntermediateStop(
+            st_obj = self.store.stations.get(m.station_code)
+            if st_obj and st_obj.latitude is not None and st_obj.longitude is not None:
+                coord = (round(st_obj.latitude, 4), round(st_obj.longitude, 4))
+                if not route_coords or route_coords[-1] != coord:
+                    route_coords.append(coord)
+
+            if board_idx < m_idx < alight_idx:
+                halt_mins = max(0, m.departure_mins - m.arrival_mins)
+                istop = IntermediateStop(
                     station_code=m.station_code,
                     station_name=m.station_name,
                     arrival_time=m.arrival_time,
@@ -522,7 +584,17 @@ class RaptorRouter:
                     halt_duration_formatted=f"{halt_mins}m" if halt_mins > 0 else "Pass",
                     day=m.day,
                 )
-            )
+                all_intermediate.append(istop)
+                if halt_mins > 0:
+                    commercial_intermediate.append(istop)
+
+        intermediate = commercial_intermediate if commercial_intermediate else all_intermediate[:40]
+        if len(route_coords) > 90:
+            step = max(1, len(route_coords) // 80)
+            sampled = route_coords[::step]
+            if sampled[-1] != route_coords[-1]:
+                sampled.append(route_coords[-1])
+            route_coords = sampled
 
         dep_dt = calculate_datetime_from_query(query_date, query_time_mins, dep_mins)
         arr_dt = calculate_datetime_from_query(query_date, query_time_mins, arr_mins)
@@ -590,6 +662,7 @@ class RaptorRouter:
             fares=fares_list,
             intermediate_stops_count=len(intermediate),
             intermediate_stops=intermediate,
+            route_path=route_coords,
         )
 
     def _combine_leg_fares(self, legs: list[Leg]) -> list[ClassFareInfo]:

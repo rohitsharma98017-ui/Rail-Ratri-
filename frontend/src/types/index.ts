@@ -71,6 +71,7 @@ export interface Leg {
   availability: AvailabilityInfo;
   intermediate_stops_count: number;
   intermediate_stops: IntermediateStop[];
+  route_path?: [number, number][];
 }
 
 export interface TransferInfo {

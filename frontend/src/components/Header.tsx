@@ -1,35 +1,44 @@
 import React from "react";
-import { Train, Info, AlertTriangle, ShieldCheck } from "lucide-react";
+import { TrainFront, Info, ShieldCheck, AlertTriangle } from "lucide-react";
 
 export const Header: React.FC = () => {
   return (
-    <header className="header-container">
-      <div className="header-top">
-        <div className="logo-group">
-          <div className="logo-icon">
-            <Train size={28} color="#ffffff" />
+    <header className="vb-header">
+      <div className="vb-speed-stripe" aria-hidden="true" />
+      <div className="vb-header-inner">
+        <div className="vb-brand-row">
+          <div className="vb-logo-group">
+            <div className="vb-logo-badge">
+              <TrainFront size={26} color="#ffffff" strokeWidth={2.2} />
+            </div>
+            <div>
+              <div className="vb-title-line">
+                <h1 className="vb-logo-title">RailRoute</h1>
+                <span className="vb-express-tag">INDIA RAILWAYS PLANNER</span>
+              </div>
+              <p className="vb-logo-subtitle">
+                High-Precision Timetable Search &amp; Ministry of Railways Telescopic Fare Engine
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="logo-title">RailRoute</h1>
-            <p className="logo-subtitle">Time-Aware Indian Railways Journey Planner</p>
+
+          <div className="vb-status-pills">
+            <span className="vb-pill vb-pill-snapshot">
+              <ShieldCheck size={14} /> Timetable Snapshot: 08 Aug 2016
+            </span>
+            <span className="vb-pill vb-pill-assumption">
+              <Info size={14} /> Daily Run Assumption
+            </span>
           </div>
         </div>
 
-        <div className="badge-group">
-          <span className="badge badge-snapshot">
-            <ShieldCheck size={14} /> Snapshot: August 8, 2016
-          </span>
-          <span className="badge badge-assumption">
-            <Info size={14} /> Assumption: Daily Service
-          </span>
-        </div>
-      </div>
-
-      <div className="disclaimer-banner">
-        <AlertTriangle size={18} className="disclaimer-icon" />
-        <div className="disclaimer-text">
-          <strong>Verified Timetable Notice:</strong> All itineraries are calculated from actual 
-          scheduled train stops in the DataMeet Indian Railways dataset. Because running-day metadata is absent from the historical records, daily operation is assumed. Live tracking, current delays, and seat booking are not supported.
+        <div className="vb-notice-bar">
+          <AlertTriangle size={16} className="vb-notice-icon" />
+          <p className="vb-notice-text">
+            <strong>Offline Verified Timetable:</strong> All train schedules, halts, and routes come directly
+            from the DataMeet Indian Railways dataset. Operating-day masks are unavailable, so daily operation
+            is assumed. For live running status or berth confirmation, use official IRCTC.
+          </p>
         </div>
       </div>
     </header>

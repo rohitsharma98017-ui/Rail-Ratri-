@@ -14,9 +14,10 @@ import {
   Shield,
   Layers,
   SlidersHorizontal,
-  ArrowUpDown,
-  Train,
+  TrainFront,
   AlertCircle,
+  GitBranch,
+  CheckCircle2,
 } from "lucide-react";
 
 export const App: React.FC = () => {
@@ -29,13 +30,16 @@ export const App: React.FC = () => {
   const [adults, setAdults] = useState<number>(1);
   const [children, setChildren] = useState<number>(0);
 
-  // Filters & Sorting
+  // Direct trains ONLY by default (maxTransfers = 0).
+  // Users can opt into connecting trains anytime via the journey mode toggle.
+  const [includeConnecting, setIncludeConnecting] = useState<boolean>(false);
   const [minTransfer, setMinTransfer] = useState<number>(15);
   const [maxTransfers, setMaxTransfers] = useState<number>(2);
   const [sortBy, setSortBy] = useState<string>("departure");
   const [depWindow, setDepWindow] = useState<string>("all");
   const [filterJourneyType, setFilterJourneyType] = useState<"all" | "direct" | "one_tx" | "multi_tx">("all");
   const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
+  const [autoFallbackNotice, setAutoFallbackNotice] = useState<string | null>(null);
 
   // UI state
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -43,10 +47,15 @@ export const App: React.FC = () => {
   const [routeResponse, setRouteResponse] = useState<RouteResponse | null>(null);
   const [selectedItineraryId, setSelectedItineraryId] = useState<string | null>(null);
 
-  const handleSearch = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
+  const runSearch = async (overrides?: {
+    withConnecting?: boolean;
+    sort?: string;
+    window?: string;
+    minTx?: number;
+    maxTx?: number;
+  }) => {
     if (!fromStation || !toStation) {
-      setError("Please select both origin and destination stations.");
+      setError("Please select both origin and destination railway stations.");
       return;
     }
     if (fromStation.code === toStation.code) {
@@ -54,33 +63,75 @@ export const App: React.FC = () => {
       return;
     }
 
+    const useConn = overrides?.withConnecting ?? includeConnecting;
+    const effectiveMaxTx = useConn ? (overrides?.maxTx ?? maxTransfers) : 0;
+    const activeSort = overrides?.sort ?? sortBy;
+    const activeWindow = overrides?.window ?? depWindow;
+    const activeMinTx = overrides?.minTx ?? minTransfer;
+
     setIsLoading(true);
     setError(null);
+    setAutoFallbackNotice(null);
+
     try {
-      const res = await getRoute({
+      let res = await getRoute({
         fromStation: fromStation.code,
         toStation: toStation.code,
-        date: date,
-        time: time,
-        travelClass: travelClass,
-        quota: quota,
-        adults: adults,
-        children: children,
-        minTransfer: minTransfer,
-        maxTransfers: maxTransfers,
-        sortBy: sortBy,
-        depWindow: depWindow,
+        date,
+        time,
+        travelClass,
+        quota,
+        adults,
+        children,
+        minTransfer: activeMinTx,
+        maxTransfers: effectiveMaxTx,
+        sortBy: activeSort,
+        depWindow: activeWindow,
       });
+
+      // If Direct Trains Only returned 0 direct trains, automatically check connecting trains
+      // so the user isn't stranded on routes without direct connectivity.
+      if (!useConn && res.total_itineraries_found === 0) {
+        const fallbackRes = await getRoute({
+          fromStation: fromStation.code,
+          toStation: toStation.code,
+          date,
+          time,
+          travelClass,
+          quota,
+          adults,
+          children,
+          minTransfer: activeMinTx,
+          maxTransfers: 2,
+          sortBy: activeSort,
+          depWindow: activeWindow,
+        });
+        if (fallbackRes.total_itineraries_found > 0) {
+          res = fallbackRes;
+          setAutoFallbackNotice(
+            `No direct train found between ${fromStation.code} and ${toStation.code}. Showing ${fallbackRes.total_itineraries_found} verified connecting options.`
+          );
+        }
+      }
+
       setRouteResponse(res);
+      setFilterJourneyType("all");
       if (res.itineraries.length > 0) {
         setSelectedItineraryId(res.itineraries[0].id);
+      } else {
+        setSelectedItineraryId(null);
       }
     } catch (err: any) {
-      setError(err.message || "Failed to search train connections.");
+      setError(err.message || "Failed to search train schedules.");
       setRouteResponse(null);
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    runSearch();
   };
 
   const handleSwapStations = () => {
@@ -89,7 +140,13 @@ export const App: React.FC = () => {
     setToStation(temp);
   };
 
-  // Filter itineraries by Journey Type tab
+  const handleToggleConnecting = (enable: boolean) => {
+    setIncludeConnecting(enable);
+    if (fromStation && toStation) {
+      runSearch({ withConnecting: enable });
+    }
+  };
+
   const allItins = routeResponse?.itineraries || [];
   const filteredItineraries = allItins.filter((it) => {
     if (filterJourneyType === "direct") return it.is_direct;
@@ -108,19 +165,41 @@ export const App: React.FC = () => {
       <Header />
 
       <main className="main-content">
-        {/* Railway Booking-Style Search Hero */}
+        {/* Vande Bharat Command Deck Search Card */}
         <section className="search-section">
-          <form className="booking-search-card" onSubmit={handleSearch}>
+          <form className="booking-search-card" onSubmit={handleSubmit}>
             <div className="card-top-row">
-              <span className="card-title">Book Train Tickets & Plan Journeys</span>
-              <span className="card-subtitle">Official Offline Timetable & Authentic Telescopic Fares</span>
+              <div>
+                <h2 className="card-title">Search Trains &amp; Fares</h2>
+                <p className="card-subtitle">
+                  Instant direct train lookup across 8,990 stations and 5,208 scheduled trains
+                </p>
+              </div>
+
+              {/* Clean Segmented Mode Switch */}
+              <div className="vb-mode-switch" role="group" aria-label="Journey mode">
+                <button
+                  type="button"
+                  className={`vb-mode-btn ${!includeConnecting ? "active" : ""}`}
+                  onClick={() => handleToggleConnecting(false)}
+                >
+                  <CheckCircle2 size={14} /> Direct Trains Only
+                </button>
+                <button
+                  type="button"
+                  className={`vb-mode-btn ${includeConnecting ? "active" : ""}`}
+                  onClick={() => handleToggleConnecting(true)}
+                >
+                  <GitBranch size={14} /> + Connecting Trains
+                </button>
+              </div>
             </div>
 
-            {/* Stations Row */}
+            {/* Origin & Destination Stations */}
             <div className="stations-row">
               <StationAutocomplete
                 label="From Station"
-                placeholder="Enter city or code (e.g. New Delhi, NDLS)"
+                placeholder="City or station code (e.g. New Delhi, NDLS)"
                 selectedStation={fromStation}
                 onSelectStation={setFromStation}
               />
@@ -129,24 +208,25 @@ export const App: React.FC = () => {
                 type="button"
                 className="swap-button"
                 onClick={handleSwapStations}
-                title="Swap stations"
+                title="Swap origin and destination"
+                aria-label="Swap origin and destination"
               >
                 <ArrowRightLeft size={18} />
               </button>
 
               <StationAutocomplete
                 label="To Station"
-                placeholder="Enter city or code (e.g. Muzaffarpur, MFP)"
+                placeholder="City or station code (e.g. Muzaffarpur, MFP)"
                 selectedStation={toStation}
                 onSelectStation={setToStation}
               />
             </div>
 
-            {/* Date, Time, Class, Quota, Passengers Row */}
+            {/* Date, Time, Class, Quota, Passengers */}
             <div className="booking-details-grid">
               <div className="input-group">
                 <label className="input-label">
-                  <Calendar size={15} /> Journey Date
+                  <Calendar size={14} className="label-icon-accent" /> Journey Date
                 </label>
                 <input
                   type="date"
@@ -158,7 +238,7 @@ export const App: React.FC = () => {
 
               <div className="input-group">
                 <label className="input-label">
-                  <Clock size={15} /> Departure Time
+                  <Clock size={14} className="label-icon-accent" /> Depart After
                 </label>
                 <input
                   type="time"
@@ -170,7 +250,7 @@ export const App: React.FC = () => {
 
               <div className="input-group">
                 <label className="input-label">
-                  <Layers size={15} /> Travel Class
+                  <Layers size={14} className="label-icon-accent" /> Travel Class
                 </label>
                 <select
                   className="search-input select-styled"
@@ -191,30 +271,31 @@ export const App: React.FC = () => {
 
               <div className="input-group">
                 <label className="input-label">
-                  <Shield size={15} /> Quota
+                  <Shield size={14} className="label-icon-accent" /> Quota
                 </label>
                 <select
                   className="search-input select-styled"
                   value={quota}
                   onChange={(e) => setQuota(e.target.value)}
                 >
-                  <option value="GN">General Quota (GN)</option>
-                  <option value="Tatkal">Tatkal Quota (TQ)</option>
+                  <option value="GN">General (GN)</option>
+                  <option value="Tatkal">Tatkal (TQ)</option>
                   <option value="Premium Tatkal">Premium Tatkal (PT)</option>
-                  <option value="Ladies">Ladies Quota (LD)</option>
+                  <option value="Ladies">Ladies (LD)</option>
                   <option value="Senior Citizen">Senior Citizen (SS)</option>
                 </select>
               </div>
 
               <div className="input-group">
                 <label className="input-label">
-                  <Users size={15} /> Passengers
+                  <Users size={14} className="label-icon-accent" /> Passengers
                 </label>
                 <div className="passenger-inputs-wrap">
                   <select
                     className="passenger-select"
                     value={adults}
                     onChange={(e) => setAdults(Number(e.target.value))}
+                    aria-label="Adult passengers"
                   >
                     {[1, 2, 3, 4, 5, 6].map((num) => (
                       <option key={num} value={num}>
@@ -226,6 +307,7 @@ export const App: React.FC = () => {
                     className="passenger-select"
                     value={children}
                     onChange={(e) => setChildren(Number(e.target.value))}
+                    aria-label="Child passengers"
                   >
                     {[0, 1, 2, 3, 4].map((num) => (
                       <option key={num} value={num}>
@@ -237,18 +319,19 @@ export const App: React.FC = () => {
               </div>
             </div>
 
-            {/* Filter Toggle & Submit Button */}
+            {/* Action Bar */}
             <div className="booking-action-bar">
               <button
                 type="button"
                 className="filter-toggle-pill"
                 onClick={() => setShowAdvanced(!showAdvanced)}
               >
-                <SlidersHorizontal size={14} /> Connection & Sort Filters {showAdvanced ? "▲" : "▼"}
+                <SlidersHorizontal size={14} /> Filters &amp; Sorting {showAdvanced ? "▲" : "▼"}
               </button>
 
               <button type="submit" className="booking-search-btn" disabled={isLoading}>
-                <Search size={18} /> {isLoading ? "Searching Schedules..." : "Search Trains & Fares"}
+                <Search size={18} />
+                {isLoading ? "Searching Trains..." : "Search Trains"}
               </button>
             </div>
 
@@ -256,12 +339,13 @@ export const App: React.FC = () => {
             {showAdvanced && (
               <div className="advanced-filters-drawer">
                 <div className="drawer-field">
-                  <label>Sort By:</label>
+                  <label>Sort Results By</label>
                   <select
                     value={sortBy}
                     onChange={(e) => {
-                      setSortBy(e.target.value);
-                      if (fromStation && toStation) handleSearch();
+                      const val = e.target.value;
+                      setSortBy(val);
+                      if (fromStation && toStation) runSearch({ sort: val });
                     }}
                     className="drawer-select"
                   >
@@ -275,62 +359,81 @@ export const App: React.FC = () => {
                 </div>
 
                 <div className="drawer-field">
-                  <label>Departure Time Window:</label>
+                  <label>Departure Window</label>
                   <select
                     value={depWindow}
                     onChange={(e) => {
-                      setDepWindow(e.target.value);
-                      if (fromStation && toStation) handleSearch();
+                      const val = e.target.value;
+                      setDepWindow(val);
+                      if (fromStation && toStation) runSearch({ window: val });
                     }}
                     className="drawer-select"
                   >
-                    <option value="all">Any Time (00:00 - 24:00)</option>
-                    <option value="early_morning">Early Morning (00:00 - 06:00)</option>
-                    <option value="morning">Morning (06:00 - 12:00)</option>
-                    <option value="afternoon">Afternoon (12:00 - 18:00)</option>
-                    <option value="evening">Evening & Night (18:00 - 24:00)</option>
+                    <option value="all">Any Time (00:00 – 24:00)</option>
+                    <option value="early_morning">Early Morning (00:00 – 06:00)</option>
+                    <option value="morning">Morning (06:00 – 12:00)</option>
+                    <option value="afternoon">Afternoon (12:00 – 18:00)</option>
+                    <option value="evening">Evening &amp; Night (18:00 – 24:00)</option>
                   </select>
                 </div>
 
-                <div className="drawer-field">
-                  <label>Max Allowed Transfers:</label>
-                  <select
-                    value={maxTransfers}
-                    onChange={(e) => setMaxTransfers(Number(e.target.value))}
-                    className="drawer-select"
-                  >
-                    <option value={0}>Direct Trains Only</option>
-                    <option value={1}>Up to 1 Transfer</option>
-                    <option value={2}>Up to 2 Transfers</option>
-                  </select>
-                </div>
+                {includeConnecting && (
+                  <>
+                    <div className="drawer-field">
+                      <label>Max Connecting Transfers</label>
+                      <select
+                        value={maxTransfers}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setMaxTransfers(val);
+                          if (fromStation && toStation) runSearch({ maxTx: val });
+                        }}
+                        className="drawer-select"
+                      >
+                        <option value={1}>Up to 1 Transfer</option>
+                        <option value={2}>Up to 2 Transfers</option>
+                      </select>
+                    </div>
 
-                <div className="drawer-field">
-                  <label>Min Transfer Buffer:</label>
-                  <select
-                    value={minTransfer}
-                    onChange={(e) => setMinTransfer(Number(e.target.value))}
-                    className="drawer-select"
-                  >
-                    <option value={15}>15 minutes (Standard)</option>
-                    <option value={30}>30 minutes</option>
-                    <option value={45}>45 minutes</option>
-                    <option value={60}>60 minutes</option>
-                  </select>
-                </div>
+                    <div className="drawer-field">
+                      <label>Min Transfer Buffer</label>
+                      <select
+                        value={minTransfer}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setMinTransfer(val);
+                          if (fromStation && toStation) runSearch({ minTx: val });
+                        }}
+                        className="drawer-select"
+                      >
+                        <option value={15}>15 minutes (Minimum)</option>
+                        <option value={30}>30 minutes</option>
+                        <option value={45}>45 minutes</option>
+                        <option value={60}>60 minutes</option>
+                      </select>
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </form>
         </section>
 
         {error && (
-          <div className="error-alert">
+          <div className="error-alert" role="alert">
             <AlertCircle size={20} />
             <span>{error}</span>
           </div>
         )}
 
-        {/* Results Layout */}
+        {autoFallbackNotice && (
+          <div className="info-alert" role="status">
+            <GitBranch size={18} />
+            <span>{autoFallbackNotice}</span>
+          </div>
+        )}
+
+        {/* Main 2-Column Results + Corridor Map */}
         <section className="results-container">
           <div className="results-list-col">
             {routeResponse && (
@@ -342,25 +445,43 @@ export const App: React.FC = () => {
                       {routeResponse.to_station_name} ({routeResponse.to_station_code})
                     </h2>
                     <span className="route-meta-sub">
-                      {routeResponse.total_itineraries_found} Trains & Connections Found &bull;{" "}
-                      {routeResponse.requested_date} &bull; Class: {routeResponse.requested_class} &bull; Quota: {routeResponse.requested_quota}
+                      {routeResponse.total_itineraries_found} Train
+                      {routeResponse.total_itineraries_found !== 1 ? "s" : ""} Found &bull;{" "}
+                      {routeResponse.requested_date} &bull; Class: {routeResponse.requested_class} &bull;{" "}
+                      Quota: {routeResponse.requested_quota}
                     </span>
                   </div>
 
-                  <div className="sort-indicator">
-                    <ArrowUpDown size={14} /> Sorted by: <strong>{sortBy.replace("_", " ")}</strong>
+                  {/* Quick inline sort control */}
+                  <div className="quick-sort-box">
+                    <label htmlFor="quick-sort" className="sr-only">Sort trains</label>
+                    <select
+                      id="quick-sort"
+                      className="quick-sort-select"
+                      value={sortBy}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSortBy(val);
+                        if (fromStation && toStation) runSearch({ sort: val });
+                      }}
+                    >
+                      <option value="departure">Sort: Earliest Departure</option>
+                      <option value="arrival">Sort: Earliest Arrival</option>
+                      <option value="duration">Sort: Fastest</option>
+                      <option value="fare">Sort: Lowest Fare</option>
+                    </select>
                   </div>
                 </div>
 
-                {/* Filter Tabs */}
-                {allItins.length > 0 && (
+                {/* Filter Tabs (only show connecting tabs when connecting trains exist) */}
+                {allItins.length > 0 && routeResponse.connecting_itineraries_count > 0 && (
                   <div className="journey-tabs-bar">
                     <button
                       type="button"
                       className={`j-tab ${filterJourneyType === "all" ? "active" : ""}`}
                       onClick={() => setFilterJourneyType("all")}
                     >
-                      All Trains ({allItins.length})
+                      All ({allItins.length})
                     </button>
                     <button
                       type="button"
@@ -376,13 +497,15 @@ export const App: React.FC = () => {
                     >
                       1 Transfer ({allItins.filter((i) => i.transfers_count === 1).length})
                     </button>
-                    <button
-                      type="button"
-                      className={`j-tab ${filterJourneyType === "multi_tx" ? "active" : ""}`}
-                      onClick={() => setFilterJourneyType("multi_tx")}
-                    >
-                      Multi-Transfer ({allItins.filter((i) => i.transfers_count > 1).length})
-                    </button>
+                    {allItins.some((i) => i.transfers_count > 1) && (
+                      <button
+                        type="button"
+                        className={`j-tab ${filterJourneyType === "multi_tx" ? "active" : ""}`}
+                        onClick={() => setFilterJourneyType("multi_tx")}
+                      >
+                        2+ Transfers ({allItins.filter((i) => i.transfers_count > 1).length})
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -390,30 +513,41 @@ export const App: React.FC = () => {
 
             {isLoading && (
               <div className="loading-state">
-                <div className="spinner"></div>
-                <h3>Scanning Indian Railways Schedules...</h3>
-                <p>Searching 417,080 stop events, calculating telescopic fares, and verifying transfer buffers.</p>
+                <div className="spinner" />
+                <h3>Scanning Scheduled Trains...</h3>
+                <p>Checking station timetables, verifying departure times, and computing class fares.</p>
               </div>
             )}
 
             {!isLoading && routeResponse && filteredItineraries.length === 0 && (
               <div className="empty-results-card">
-                <Train size={44} className="empty-icon" />
-                <h3>No Matching Itineraries Found</h3>
+                <TrainFront size={44} className="empty-icon" />
+                <h3>No Trains Match Your Filters</h3>
                 <p className="empty-desc">
                   {routeResponse.diagnostics ||
-                    "No valid train connections match your selected class, departure window, or transfer limit. Try selecting 'All Classes', widening the departure window, or allowing up to 2 transfers."}
+                    "No valid scheduled services matched your selected class or departure window."}
                 </p>
+                {!includeConnecting && (
+                  <button
+                    type="button"
+                    className="vb-fallback-btn"
+                    onClick={() => handleToggleConnecting(true)}
+                  >
+                    <GitBranch size={15} /> Search Connecting Trains Instead
+                  </button>
+                )}
               </div>
             )}
 
             {!isLoading && !routeResponse && (
               <div className="welcome-prompt-card">
-                <Train size={48} className="welcome-icon" />
-                <h3>Welcome to RailRoute</h3>
+                <div className="welcome-badge-icon">
+                  <TrainFront size={36} color="#ffffff" />
+                </div>
+                <h3>Plan Your Indian Railways Journey</h3>
                 <p>
-                  Enter origin and destination railway stations above to search real scheduled trains, 
-                  accurate telescopic passenger fares, and time-aware connecting itineraries.
+                  Select your Origin and Destination stations above to view direct trains, accurate
+                  scheduled departure &amp; arrival timings, class-wise telescopic fares, and live track geometry.
                 </p>
               </div>
             )}
@@ -429,20 +563,20 @@ export const App: React.FC = () => {
               ))}
           </div>
 
-          <div className="map-view-col">
+          <aside className="map-view-col">
             <MapView
               itinerary={selectedItinerary}
               fromStation={fromStation}
               toStation={toStation}
             />
-          </div>
+          </aside>
         </section>
       </main>
 
       <footer className="footer-container">
         <p>
-          RailRoute &bull; Complete Indian Railways Train Search &amp; Fare Engine &bull;
-          Offline Timetable Snapshot: August 8, 2016 &bull; Attribution: DataMeet (CC0 1.0 Universal)
+          RailRoute &bull; Indian Railways Journey Planner &bull; Offline Timetable Snapshot: Aug 8, 2016
+          &bull; DataMeet (CC0 1.0)
         </p>
       </footer>
     </div>

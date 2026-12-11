@@ -1,14 +1,12 @@
 import React, { useState } from "react";
 import type { Itinerary, Leg, ClassFareInfo } from "../types";
 import {
-  Train,
+  TrainFront,
   Clock,
-  ArrowRight,
   ChevronDown,
   ChevronUp,
   Zap,
   Repeat,
-  Calendar,
   AlertCircle,
   ExternalLink,
   Receipt,
@@ -20,6 +18,13 @@ interface Props {
   itinerary: Itinerary;
   isSelected: boolean;
   onSelect: () => void;
+}
+
+function getDayOffsetLabel(depDateStr: string, arrDateStr: string): string | null {
+  const dep = new Date(`${depDateStr}T00:00:00`);
+  const arr = new Date(`${arrDateStr}T00:00:00`);
+  const diffDays = Math.round((arr.getTime() - dep.getTime()) / (1000 * 60 * 60 * 24));
+  return diffDays > 0 ? `+${diffDays}d` : null;
 }
 
 export const ItineraryCard: React.FC<Props> = ({ itinerary, isSelected, onSelect }) => {
@@ -35,92 +40,279 @@ export const ItineraryCard: React.FC<Props> = ({ itinerary, isSelected, onSelect
     setExpandedLegs((prev) => ({ ...prev, [idx]: !prev[idx] }));
   };
 
-  const getTransferBadge = () => {
-    if (itinerary.is_direct) {
-      return <span className="tag tag-direct">Direct Train</span>;
-    }
-    if (itinerary.transfers_count === 1) {
-      return <span className="tag tag-one-tx">1 Transfer</span>;
-    }
-    return <span className="tag tag-multi-tx">{itinerary.transfers_count} Transfers</span>;
-  };
+  const primaryLeg = itinerary.legs[0];
+  const dayOffsetBadge = getDayOffsetLabel(itinerary.departure_date, itinerary.arrival_date);
 
-  // Find fare object matching selected class
   const activeFare: ClassFareInfo | undefined =
     itinerary.fares.find((f) => f.travel_class === selectedClass) || itinerary.fares[0];
 
   return (
-    <div
-      className={`itinerary-card ${isSelected ? "card-selected" : ""}`}
+    <article
+      className={`vb-train-card ${isSelected ? "card-selected" : ""}`}
       onClick={onSelect}
     >
-      <div className="card-header">
-        <div className="header-badges">
-          {getTransferBadge()}
+      {/* Top Aerodynamic Train Identity Strip */}
+      <div className="vb-card-topbar">
+        <div className="vb-train-identity">
+          {itinerary.is_direct && primaryLeg ? (
+            <>
+              <span className="vb-train-num-badge">{primaryLeg.train_number}</span>
+              <h3 className="vb-train-name">{primaryLeg.train_name}</h3>
+              <span className="vb-train-type-chip">{primaryLeg.train_type || "Express"}</span>
+            </>
+          ) : (
+            <>
+              <span className="vb-tx-badge">
+                <Repeat size={13} /> {itinerary.transfers_count} Transfer
+                {itinerary.transfers_count > 1 ? "s" : ""}
+              </span>
+              <h3 className="vb-train-name">
+                {itinerary.legs.map((l) => l.train_number).join(" → ")} Connecting Journey
+              </h3>
+            </>
+          )}
+        </div>
+
+        <div className="vb-topbar-badges">
           {itinerary.is_fastest && (
-            <span className="tag tag-fastest">
-              <Zap size={13} /> Fastest Route
+            <span className="vb-badge vb-badge-fastest">
+              <Zap size={12} /> Fastest
             </span>
           )}
-          {itinerary.is_fewest_transfers && !itinerary.is_direct && (
-            <span className="tag tag-fewest">
-              <Repeat size={13} /> Fewest Transfers
+          {itinerary.is_direct ? (
+            <span className="vb-badge vb-badge-direct">Direct Train</span>
+          ) : (
+            <span className="vb-badge vb-badge-connecting">
+              Via {itinerary.transfers.map((t) => t.station_code).join(", ")}
             </span>
           )}
-        </div>
-        <div className="header-right-meta">
-          <span className="distance-badge">{itinerary.total_distance_formatted}</span>
-          <span className="duration-badge">
-            <Clock size={15} /> {itinerary.total_duration_formatted}
-          </span>
+          {itinerary.is_direct && primaryLeg && (
+            <button
+              type="button"
+              className="vb-route-link-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                setModalTrain({ number: primaryLeg.train_number, name: primaryLeg.train_name });
+              }}
+            >
+              <Route size={13} /> View Schedule
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="journey-summary">
-        <div className="time-station-block">
-          <span className="time-display">{itinerary.departure_time}</span>
-          <span className="station-code-text">{itinerary.from_station_code}</span>
-          <span className="station-name-sub">{itinerary.from_station_name}</span>
-          <span className="date-sub">
-            <Calendar size={12} /> {itinerary.departure_date}
-          </span>
-        </div>
-
-        <div className="duration-connector">
-          <div className="connector-line">
-            <span className="connector-dot start-dot"></span>
-            <span className="connector-arrow">
-              <ArrowRight size={18} />
-            </span>
-            <span className="connector-dot end-dot"></span>
+      {/* Main High-Contrast Journey Timeline */}
+      <div className="vb-timeline-grid">
+        <div className="vb-station-col">
+          <div className="vb-time-big">{itinerary.departure_time}</div>
+          <div className="vb-station-line">
+            <span className="vb-st-code">{itinerary.from_station_code}</span>
+            <span className="vb-st-name">{itinerary.from_station_name}</span>
           </div>
-          <span className="connector-label">
-            {itinerary.is_direct ? "Non-stop Service" : `${itinerary.transfers_count} Transfer(s)`}
-          </span>
+          <div className="vb-date-pill">{itinerary.departure_date}</div>
         </div>
 
-        <div className="time-station-block text-right">
-          <span className="time-display">{itinerary.arrival_time}</span>
-          <span className="station-code-text">{itinerary.to_station_code}</span>
-          <span className="station-name-sub">{itinerary.to_station_name}</span>
-          <span className="date-sub">
-            <Calendar size={12} /> {itinerary.arrival_date}
-          </span>
+        <div className="vb-corridor-col">
+          <div className="vb-duration-pill">
+            <Clock size={13} /> {itinerary.total_duration_formatted}
+          </div>
+          <div className="vb-rail-track" aria-hidden="true">
+            <span className="vb-track-node start" />
+            <span className="vb-track-rail" />
+            {itinerary.transfers.map((tx) => (
+              <span key={tx.station_code} className="vb-track-tx-node" title={`Transfer at ${tx.station_name}`} />
+            ))}
+            <span className="vb-track-rail" />
+            <span className="vb-track-node end" />
+          </div>
+          <div className="vb-corridor-meta">
+            {itinerary.total_distance_formatted !== "Distance unavailable" && (
+              <span>{itinerary.total_distance_formatted}</span>
+            )}
+            <span>&bull;</span>
+            <span>
+              {itinerary.is_direct
+                ? `${primaryLeg?.intermediate_stops_count ?? 0} halts`
+                : `${itinerary.transfers_count} change`}
+            </span>
+          </div>
+        </div>
+
+        <div className="vb-station-col align-end">
+          <div className="vb-time-row-end">
+            <span className="vb-time-big">{itinerary.arrival_time}</span>
+            {dayOffsetBadge && <span className="vb-day-offset">{dayOffsetBadge}</span>}
+          </div>
+          <div className="vb-station-line align-end">
+            <span className="vb-st-name">{itinerary.to_station_name}</span>
+            <span className="vb-st-code">{itinerary.to_station_code}</span>
+          </div>
+          <div className="vb-date-pill">{itinerary.arrival_date}</div>
         </div>
       </div>
 
-      {/* Class & Fare Selector */}
+      {/* Connecting Legs Breakdown (only rendered when multi-leg OR expanded) */}
+      {!itinerary.is_direct ? (
+        <div className="legs-container">
+          {itinerary.legs.map((leg: Leg, idx: number) => {
+            const isExpanded = !!expandedLegs[idx];
+            const tx = idx < itinerary.transfers.length ? itinerary.transfers[idx] : null;
+            return (
+              <div key={`${leg.train_number}-${idx}`} className="leg-block">
+                <div className="leg-main">
+                  <div className="train-meta">
+                    <div className="train-title">
+                      <TrainFront size={15} className="train-icon" />
+                      <strong>{leg.train_number}</strong>
+                      <span className="train-name-text">{leg.train_name}</span>
+                      <span className="train-type-pill">{leg.train_type || "Exp"}</span>
+                    </div>
+                    <div className="leg-timing-summary">
+                      <span>{leg.from_station_code} ({leg.departure_time})</span>
+                      <span>&rarr;</span>
+                      <span>{leg.to_station_code} ({leg.arrival_time})</span>
+                      <span className="leg-duration-pill">{leg.duration_formatted}</span>
+                      {leg.distance_formatted !== "Distance unavailable" && (
+                        <span className="leg-distance-pill">{leg.distance_formatted}</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="leg-actions">
+                    <button
+                      type="button"
+                      className="view-route-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setModalTrain({ number: leg.train_number, name: leg.train_name });
+                      }}
+                    >
+                      <Route size={13} /> Full Route
+                    </button>
+                    {leg.intermediate_stops_count > 0 && (
+                      <button
+                        type="button"
+                        className="stops-toggle-btn"
+                        onClick={(e) => toggleLegStops(idx, e)}
+                      >
+                        {isExpanded ? (
+                          <>
+                            <ChevronUp size={13} /> Hide halts
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown size={13} /> {leg.intermediate_stops_count} halts
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {isExpanded && leg.intermediate_stops.length > 0 && (
+                  <div className="stops-accordion">
+                    <table className="stops-table">
+                      <thead>
+                        <tr>
+                          <th>Station</th>
+                          <th>Code</th>
+                          <th>Arr</th>
+                          <th>Dep</th>
+                          <th>Halt</th>
+                          <th>Day</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {leg.intermediate_stops.map((stop, sIdx) => (
+                          <tr key={`${stop.station_code}-${sIdx}`}>
+                            <td>{stop.station_name}</td>
+                            <td><code>{stop.station_code}</code></td>
+                            <td>{stop.arrival_time}</td>
+                            <td>{stop.departure_time}</td>
+                            <td>{stop.halt_duration_formatted}</td>
+                            <td>Day {stop.day}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {tx && (
+                  <div className="transfer-banner">
+                    <AlertCircle size={15} className="tx-icon" />
+                    <div className="tx-details">
+                      Transfer at <strong>{tx.station_name} ({tx.station_code})</strong>
+                      <span className="tx-wait-pill">Layover: {tx.waiting_formatted}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        primaryLeg &&
+        primaryLeg.intermediate_stops_count > 0 && (
+          <div className="vb-direct-halts-row" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="stops-toggle-btn"
+              onClick={(e) => toggleLegStops(0, e)}
+            >
+              {expandedLegs[0] ? (
+                <>
+                  <ChevronUp size={14} /> Hide {primaryLeg.intermediate_stops_count} intermediate halts
+                </>
+              ) : (
+                <>
+                  <ChevronDown size={14} /> Show {primaryLeg.intermediate_stops_count} intermediate halts
+                </>
+              )}
+            </button>
+            {expandedLegs[0] && (
+              <div className="stops-accordion">
+                <table className="stops-table">
+                  <thead>
+                    <tr>
+                      <th>Station</th>
+                      <th>Code</th>
+                      <th>Arrival</th>
+                      <th>Departure</th>
+                      <th>Halt</th>
+                      <th>Day</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {primaryLeg.intermediate_stops.map((stop, sIdx) => (
+                      <tr key={`${stop.station_code}-${sIdx}`}>
+                        <td>{stop.station_name}</td>
+                        <td><code>{stop.station_code}</code></td>
+                        <td>{stop.arrival_time}</td>
+                        <td>{stop.departure_time}</td>
+                        <td>{stop.halt_duration_formatted}</td>
+                        <td>Day {stop.day}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )
+      )}
+
+      {/* Vande Bharat Class & Telescopic Fare Selector */}
       {itinerary.fares.length > 0 && (
         <div className="fare-selector-section" onClick={(e) => e.stopPropagation()}>
           <div className="fare-selector-header">
-            <span className="fare-section-title">Available Travel Classes & Fares:</span>
+            <span className="fare-section-title">Classes &amp; Estimated Fares</span>
             {activeFare && (
               <button
                 type="button"
                 className="fare-breakup-toggle"
                 onClick={() => setShowFareBreakup(!showFareBreakup)}
               >
-                <Receipt size={13} /> {showFareBreakup ? "Hide Breakup" : "View Fare Breakup"}
+                <Receipt size={13} /> {showFareBreakup ? "Hide Fare Breakup" : "Fare Breakup"}
               </button>
             )}
           </div>
@@ -129,7 +321,8 @@ export const ItineraryCard: React.FC<Props> = ({ itinerary, isSelected, onSelect
             {itinerary.fares.map((f) => {
               const isActive = f.travel_class === selectedClass;
               return (
-                <div
+                <button
+                  type="button"
                   key={f.travel_class}
                   className={`class-fare-card ${isActive ? "active" : ""}`}
                   onClick={() => setSelectedClass(f.travel_class)}
@@ -141,12 +334,10 @@ export const ItineraryCard: React.FC<Props> = ({ itinerary, isSelected, onSelect
                   <span className="class-full-name">{f.class_name}</span>
                   <span className="class-fare-note">
                     {f.adults_count > 1 || f.children_count > 0
-                      ? `${f.adults_count} Adult${f.adults_count > 1 ? "s" : ""}${
-                          f.children_count > 0 ? `, ${f.children_count} Child` : ""
-                        }`
+                      ? `${f.adults_count}A${f.children_count > 0 ? `+${f.children_count}C` : ""} Total`
                       : "Per Adult"}
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -154,38 +345,43 @@ export const ItineraryCard: React.FC<Props> = ({ itinerary, isSelected, onSelect
           {showFareBreakup && activeFare && (
             <div className="fare-breakup-card">
               <div className="breakup-title">
-                Fare Breakdown for <strong>{activeFare.class_name} ({activeFare.travel_class})</strong>
+                <span>
+                  {activeFare.class_name} ({activeFare.travel_class})
+                </span>
                 <span className="fare-type-tag">{activeFare.fare_type}</span>
               </div>
               <div className="breakup-grid">
                 <div className="breakup-row">
-                  <span>Base Distance Fare ({activeFare.distance_km} km):</span>
+                  <span>Base Telescopic Fare ({activeFare.distance_km} km)</span>
                   <span>₹{activeFare.breakup.base_fare}</span>
                 </div>
                 <div className="breakup-row">
-                  <span>Reservation Charge:</span>
+                  <span>Reservation Charge</span>
                   <span>₹{activeFare.breakup.reservation_charge}</span>
                 </div>
                 {activeFare.breakup.superfast_surcharge > 0 && (
                   <div className="breakup-row">
-                    <span>Superfast Surcharge:</span>
+                    <span>Superfast Surcharge</span>
                     <span>₹{activeFare.breakup.superfast_surcharge}</span>
                   </div>
                 )}
                 {activeFare.breakup.tatkal_charge > 0 && (
                   <div className="breakup-row highlight-tatkal">
-                    <span>Tatkal Surcharge:</span>
+                    <span>Tatkal Surcharge</span>
                     <span>₹{activeFare.breakup.tatkal_charge}</span>
                   </div>
                 )}
                 {activeFare.breakup.gst_amount > 0 && (
                   <div className="breakup-row">
-                    <span>Goods & Services Tax (GST 5%):</span>
+                    <span>GST (5% AC)</span>
                     <span>₹{activeFare.breakup.gst_amount}</span>
                   </div>
                 )}
                 <div className="breakup-row total-row">
-                  <span>Total Party Fare ({activeFare.adults_count}A{activeFare.children_count > 0 ? `, ${activeFare.children_count}C` : ""}):</span>
+                  <span>
+                    Total Party Fare ({activeFare.adults_count}A
+                    {activeFare.children_count > 0 ? `, ${activeFare.children_count}C` : ""})
+                  </span>
                   <span className="total-amount">₹{activeFare.total_fare.toLocaleString("en-IN")}</span>
                 </div>
               </div>
@@ -194,13 +390,11 @@ export const ItineraryCard: React.FC<Props> = ({ itinerary, isSelected, onSelect
         </div>
       )}
 
-      {/* Seat Availability & IRCTC Booking Section */}
+      {/* Availability & IRCTC Booking Bar */}
       <div className="availability-section" onClick={(e) => e.stopPropagation()}>
         <div className="avail-status-block">
-          <span className="avail-indicator dot-gray"></span>
-          <span className="avail-text">
-            {itinerary.availability.message}
-          </span>
+          <span className="avail-indicator dot-gray" />
+          <span className="avail-text">{itinerary.availability.message}</span>
         </div>
         <a
           href={itinerary.availability.booking_url}
@@ -208,109 +402,8 @@ export const ItineraryCard: React.FC<Props> = ({ itinerary, isSelected, onSelect
           rel="noopener noreferrer"
           className="irctc-book-btn"
         >
-          Book on IRCTC <ExternalLink size={13} />
+          Check &amp; Book on IRCTC <ExternalLink size={13} />
         </a>
-      </div>
-
-      {/* Legs Details */}
-      <div className="legs-container">
-        {itinerary.legs.map((leg: Leg, idx: number) => {
-          const isExpanded = !!expandedLegs[idx];
-          const tx = idx < itinerary.transfers.length ? itinerary.transfers[idx] : null;
-
-          return (
-            <div key={`${leg.train_number}-${idx}`} className="leg-block">
-              <div className="leg-main">
-                <div className="train-meta">
-                  <div className="train-title">
-                    <Train size={16} className="train-icon" />
-                    <strong>{leg.train_number}</strong>
-                    <span className="train-name-text">{leg.train_name}</span>
-                    <span className="train-type-pill">{leg.train_type || "Exp"}</span>
-                  </div>
-                  <div className="leg-timing-summary">
-                    {leg.from_station_code} ({leg.departure_time}) &rarr; {leg.to_station_code} ({leg.arrival_time})
-                    <span className="leg-duration-pill">{leg.duration_formatted}</span>
-                    {leg.distance_formatted !== "Distance unavailable" && (
-                      <span className="leg-distance-pill">{leg.distance_formatted}</span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="leg-actions">
-                  <button
-                    type="button"
-                    className="view-route-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setModalTrain({ number: leg.train_number, name: leg.train_name });
-                    }}
-                  >
-                    <Route size={14} /> Full Route
-                  </button>
-
-                  {leg.intermediate_stops_count > 0 && (
-                    <button
-                      type="button"
-                      className="stops-toggle-btn"
-                      onClick={(e) => toggleLegStops(idx, e)}
-                    >
-                      {isExpanded ? (
-                        <>
-                          <ChevronUp size={14} /> Hide {leg.intermediate_stops_count} halts
-                        </>
-                      ) : (
-                        <>
-                          <ChevronDown size={14} /> {leg.intermediate_stops_count} intermediate halts
-                        </>
-                      )}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {isExpanded && leg.intermediate_stops.length > 0 && (
-                <div className="stops-accordion">
-                  <table className="stops-table">
-                    <thead>
-                      <tr>
-                        <th>Station</th>
-                        <th>Code</th>
-                        <th>Arrival</th>
-                        <th>Departure</th>
-                        <th>Halt</th>
-                        <th>Day</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {leg.intermediate_stops.map((stop, sIdx) => (
-                        <tr key={`${stop.station_code}-${sIdx}`}>
-                          <td>{stop.station_name}</td>
-                          <td><code>{stop.station_code}</code></td>
-                          <td>{stop.arrival_time}</td>
-                          <td>{stop.departure_time}</td>
-                          <td>{stop.halt_duration_formatted}</td>
-                          <td>Day {stop.day}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {tx && (
-                <div className="transfer-banner">
-                  <AlertCircle size={16} className="tx-icon" />
-                  <div className="tx-details">
-                    <strong>Transfer Station:</strong> Change trains at{" "}
-                    <strong>{tx.station_name} ({tx.station_code})</strong>
-                    <span className="tx-wait-pill">Buffer / Wait: {tx.waiting_formatted}</span>
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })}
       </div>
 
       {modalTrain && (
@@ -320,6 +413,6 @@ export const ItineraryCard: React.FC<Props> = ({ itinerary, isSelected, onSelect
           onClose={() => setModalTrain(null)}
         />
       )}
-    </div>
+    </article>
   );
 };

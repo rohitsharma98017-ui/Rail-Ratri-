@@ -169,43 +169,89 @@ def clean_schedules(
     train_schedules: dict[str, list[TrainStop]] = {}
 
     for tnum, stops in raw_by_train.items():
-        # Preserve original sequence
-        cleaned_stops: list[TrainStop] = []
-        current_day = 1
-        last_dep_tod_mins: int | None = None  # time of day minutes 0..1439
-        last_abs_dep_mins = 0
-
         # Pass 1: Filter out stops where both arrival and departure are None
-        valid_raw_stops = []
+        valid_raw_stops: list[dict[str, Any]] = []
         for s in stops:
             arr_str = str(s.get("arrival") or "").strip()
             dep_str = str(s.get("departure") or "").strip()
-            if arr_str == "None" and dep_str == "None":
+            if arr_str in ("", "None") and dep_str in ("", "None"):
                 continue
-            if not arr_str and not dep_str:
-                continue
-            valid_raw_stops.append(s)
+            valid_raw_stops.append(dict(s))
 
         if len(valid_raw_stops) < 2:
             # Need at least origin and destination to form a route
             continue
 
-        # Check if the train's day field is corrupted (like train 41112 where day jumps 1..12 in 40 minutes)
-        # We test whether raw days are plausible by checking if day increments without midnight rollover
-        raw_days = [s.get("day") for s in valid_raw_stops if isinstance(s.get("day"), int)]
-        has_suspicious_days = False
-        if raw_days and max(raw_days) > 4:
-            # Check duration reported in trains.json
-            t_meta = trains.get(tnum)
-            if t_meta and (t_meta.duration_h or 0) < 24:
-                # Train duration < 24 hours but day > 4: definitely corrupted day numbers
-                has_suspicious_days = True
+        t_meta = trains.get(tnum)
 
-        for seq, s in enumerate(valid_raw_stops):
+        # Pass 2: Fix trains stored in reverse stop order (e.g., 55033, 55034)
+        s0_arr = str(valid_raw_stops[0].get("arrival") or "").strip()
+        s0_dep = str(valid_raw_stops[0].get("departure") or "").strip()
+        s1_arr = str(valid_raw_stops[-1].get("arrival") or "").strip()
+        s1_dep = str(valid_raw_stops[-1].get("departure") or "").strip()
+        s0_code = str(valid_raw_stops[0].get("station_code") or "").strip().upper()
+        s1_code = str(valid_raw_stops[-1].get("station_code") or "").strip().upper()
+
+        is_reversed = (
+            (s0_dep in ("", "None") and s0_arr not in ("", "None"))
+            or (s1_arr in ("", "None") and s1_dep not in ("", "None"))
+            or (
+                t_meta is not None
+                and t_meta.from_station_code != t_meta.to_station_code
+                and s1_code == t_meta.from_station_code
+                and s0_code == t_meta.to_station_code
+            )
+        )
+        if is_reversed:
+            valid_raw_stops.reverse()
+
+        # Pass 3: Deduplicate consecutive identical stops BEFORE day progression
+        deduped_raw: list[dict[str, Any]] = []
+        for s in valid_raw_stops:
             st_code = str(s.get("station_code") or "").strip().upper()
             if not st_code:
                 continue
+            if deduped_raw and deduped_raw[-1]["_code"] == st_code:
+                prev_raw = deduped_raw[-1]
+                cur_dep = str(s.get("departure") or "").strip()
+                if cur_dep not in ("", "None"):
+                    prev_raw["departure"] = cur_dep
+                cur_day = s.get("day")
+                prev_day = prev_raw.get("day")
+                if isinstance(cur_day, int) and isinstance(prev_day, int):
+                    prev_raw["day"] = max(prev_day, cur_day)
+            else:
+                entry_copy = dict(s)
+                entry_copy["_code"] = st_code
+                deduped_raw.append(entry_copy)
 
+        if len(deduped_raw) < 2:
+            continue
+
+        # Pass 4: Validate whether raw `day` metadata matches official train duration
+        d0 = deduped_raw[0].get("day")
+        d1 = deduped_raw[-1].get("day")
+        t0 = parse_time_to_minutes(str(deduped_raw[0].get("departure") or "")) or parse_time_to_minutes(
+            str(deduped_raw[0].get("arrival") or "")
+        )
+        t1 = parse_time_to_minutes(str(deduped_raw[-1].get("arrival") or "")) or parse_time_to_minutes(
+            str(deduped_raw[-1].get("departure") or "")
+        )
+        meta_dur = ((t_meta.duration_h or 0) * 60 + (t_meta.duration_m or 0)) if t_meta else 0
+        use_raw_day = False
+        if isinstance(d0, int) and isinstance(d1, int) and d0 >= 1 and d1 >= d0 and t0 is not None and t1 is not None:
+            raw_dur = ((d1 - 1) * 1440 + t1) - ((d0 - 1) * 1440 + t0)
+            if raw_dur >= 0 and (meta_dur == 0 or abs(raw_dur - meta_dur) <= 240):
+                use_raw_day = True
+
+        # Pass 5: Build chronological TrainStop sequence without inflating minor raw glitches
+        cleaned_stops: list[TrainStop] = []
+        current_day = d0 if (use_raw_day and isinstance(d0, int)) else 1
+        last_dep_tod_mins: int | None = None
+        last_abs_dep_mins = 0
+
+        for s in deduped_raw:
+            st_code = s["_code"]
             station_obj = stations.get(st_code)
             st_name = station_obj.name if station_obj else str(s.get("station_name") or st_code)
 
@@ -216,49 +262,40 @@ def clean_schedules(
             arr_tod = parse_time_to_minutes(raw_arr)
             dep_tod = parse_time_to_minutes(raw_dep)
 
-            # Handle origin stop
+            # Origin / Terminus None handling
             if arr_tod is None and dep_tod is not None:
                 arr_tod = dep_tod
-                raw_arr = raw_dep
-
-            # Handle terminus stop
             if dep_tod is None and arr_tod is not None:
                 dep_tod = arr_tod
-                raw_dep = raw_arr
 
             if arr_tod is None or dep_tod is None:
                 continue
 
-            # Day tracking:
-            if has_suspicious_days:
-                # Recalculate day strictly using midnight crossings
-                if last_dep_tod_mins is not None and arr_tod < last_dep_tod_mins:
-                    current_day += 1
+            if use_raw_day and isinstance(raw_day, int) and raw_day >= 1:
+                arr_day = raw_day
+                dep_day = raw_day
+                # Within-station genuine midnight rollover (e.g. 23:55 -> 00:05)
+                if dep_tod < arr_tod and (arr_tod - dep_tod) > 360:
+                    dep_day = arr_day + 1
             else:
-                if isinstance(raw_day, int) and raw_day >= 1:
-                    current_day = raw_day
-                elif last_dep_tod_mins is not None and arr_tod < last_dep_tod_mins:
+                # Track day transitions purely via genuine midnight crossings (> 6h wrap)
+                if last_dep_tod_mins is not None and arr_tod < last_dep_tod_mins and (last_dep_tod_mins - arr_tod) > 360:
                     current_day += 1
-
-            # Check within-station midnight rollover
-            arr_day = current_day
-            dep_day = current_day
-            if dep_tod < arr_tod:
-                dep_day = current_day + 1
-                current_day = dep_day
+                arr_day = current_day
+                dep_day = current_day
+                if dep_tod < arr_tod and (arr_tod - dep_tod) > 360:
+                    dep_day = current_day + 1
+                    current_day = dep_day
 
             abs_arr = (arr_day - 1) * 1440 + arr_tod
             abs_dep = (dep_day - 1) * 1440 + dep_tod
 
-            # Enforce non-decreasing progression along the route
+            # Clamp minor raw passing-time rollbacks (e.g. 19:34 -> 19:32 on same day)
+            # without spuriously adding +1 day (+1440 mins)
             if abs_arr < last_abs_dep_mins:
-                # Train crossed midnight en route
-                diff_days = ((last_abs_dep_mins - abs_arr) // 1440) + 1
-                arr_day += diff_days
-                dep_day += diff_days
-                current_day = dep_day
-                abs_arr = (arr_day - 1) * 1440 + arr_tod
-                abs_dep = (dep_day - 1) * 1440 + dep_tod
+                abs_arr = last_abs_dep_mins
+            if abs_dep < abs_arr:
+                abs_dep = abs_arr
 
             last_dep_tod_mins = dep_tod
             last_abs_dep_mins = abs_dep
@@ -276,26 +313,7 @@ def clean_schedules(
                 )
             )
 
-        # Deduplicate consecutive identical stops if any
-        deduped_stops: list[TrainStop] = []
-        for stop in cleaned_stops:
-            if deduped_stops and deduped_stops[-1].station_code == stop.station_code:
-                # Merge: keep arrival of first, departure of second
-                prev = deduped_stops[-1]
-                deduped_stops[-1] = TrainStop(
-                    station_code=prev.station_code,
-                    station_name=prev.station_name,
-                    arrival_time=prev.arrival_time,
-                    departure_time=stop.departure_time,
-                    arrival_mins=prev.arrival_mins,
-                    departure_mins=max(prev.departure_mins, stop.departure_mins),
-                    day=prev.day,
-                    stop_sequence=prev.stop_sequence,
-                )
-            else:
-                deduped_stops.append(stop)
-
-        if len(deduped_stops) >= 2:
-            train_schedules[tnum] = deduped_stops
+        if len(cleaned_stops) >= 2:
+            train_schedules[tnum] = cleaned_stops
 
     return train_schedules

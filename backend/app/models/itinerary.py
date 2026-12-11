@@ -85,6 +85,10 @@ class Leg(BaseModel):
     availability: AvailabilityInfo = Field(default_factory=AvailabilityInfo)
     intermediate_stops_count: int = Field(default=0, description="Number of intermediate stops")
     intermediate_stops: list[IntermediateStop] = Field(default_factory=list)
+    route_path: list[tuple[float, float]] = Field(
+        default_factory=list,
+        description="Ordered [lat, lon] track coordinates along scheduled stops for accurate map rendering",
+    )
 
 
 class TransferInfo(BaseModel):

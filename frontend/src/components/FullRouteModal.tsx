@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { X, Train, MapPin } from "lucide-react";
+import React, { useEffect, useId, useRef, useState } from "react";
+import { X, TrainFront, MapPin } from "lucide-react";
 import { getTrainSchedule } from "../api/client";
 
 interface Props {
@@ -12,6 +12,53 @@ export const FullRouteModal: React.FC<Props> = ({ trainNumber, trainName, onClos
   const [stops, setStops] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [showAllTrackPoints, setShowAllTrackPoints] = useState<boolean>(false);
+
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+
+    const handleClose = () => {
+      dialog.returnValue = "";
+      onClose();
+    };
+    dialog.addEventListener("close", handleClose);
+
+    // Light-dismiss fallback for browsers without native dialog closedby="any"
+    let pressedOutside = false;
+    const isOutside = (e: PointerEvent) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    const handlePointerDown = (e: PointerEvent) => {
+      if (!("closedBy" in HTMLDialogElement.prototype)) {
+        pressedOutside = isOutside(e);
+      }
+    };
+    const handlePointerUp = (e: PointerEvent) => {
+      if (!("closedBy" in HTMLDialogElement.prototype) && pressedOutside && isOutside(e)) {
+        dialog.close();
+      }
+    };
+
+    dialog.addEventListener("pointerdown", handlePointerDown);
+    dialog.addEventListener("pointerup", handlePointerUp);
+
+    return () => {
+      dialog.removeEventListener("close", handleClose);
+      dialog.removeEventListener("pointerdown", handlePointerDown);
+      dialog.removeEventListener("pointerup", handlePointerUp);
+      if (dialog.open) {
+        dialog.close();
+      }
+    };
+  }, [onClose]);
 
   useEffect(() => {
     async function fetchRoute() {
@@ -28,24 +75,68 @@ export const FullRouteModal: React.FC<Props> = ({ trainNumber, trainName, onClos
     fetchRoute();
   }, [trainNumber]);
 
+  const commercialStops = stops.filter((s, idx) => {
+    if (idx === 0 || idx === stops.length - 1) return true;
+    return s.departure_mins > s.arrival_mins;
+  });
+
+  const displayedStops =
+    showAllTrackPoints || commercialStops.length <= 2 ? stops : commercialStops;
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+    <dialog
+      ref={dialogRef}
+      className="vb-dialog"
+      aria-labelledby={titleId}
+      {...({ closedby: "any" } as Record<string, string>)}
+    >
+      <div className="vb-dialog-shell">
+        <div className="vb-dialog-stripe" aria-hidden="true" />
         <div className="modal-header">
           <div className="modal-title-group">
-            <Train size={24} className="modal-icon" />
+            <div className="modal-icon-badge">
+              <TrainFront size={22} color="#ffffff" />
+            </div>
             <div>
-              <h3>{trainNumber} — {trainName}</h3>
-              <p className="modal-subtitle">Complete Official Stop-by-Stop Route Timetable</p>
+              <h1 id={titleId} className="modal-title-heading">
+                <span className="modal-tnum">{trainNumber}</span> {trainName}
+              </h1>
+              <p className="modal-subtitle">
+                Scheduled Station-by-Station Timetable ({commercialStops.length} halts &bull; {stops.length} track waypoints)
+              </p>
             </div>
           </div>
-          <button type="button" className="modal-close-btn" onClick={onClose}>
+          <button
+            type="button"
+            className="modal-close-btn"
+            onClick={() => dialogRef.current?.close()}
+            aria-label="Close timetable dialog"
+          >
             <X size={20} />
           </button>
         </div>
 
+        <div className="modal-toolbar">
+          <div className="modal-filter-pills">
+            <button
+              type="button"
+              className={`modal-pill-btn ${!showAllTrackPoints ? "active" : ""}`}
+              onClick={() => setShowAllTrackPoints(false)}
+            >
+              Commercial Halts ({commercialStops.length})
+            </button>
+            <button
+              type="button"
+              className={`modal-pill-btn ${showAllTrackPoints ? "active" : ""}`}
+              onClick={() => setShowAllTrackPoints(true)}
+            >
+              All Track Waypoints ({stops.length})
+            </button>
+          </div>
+        </div>
+
         <div className="modal-body">
-          {loading && <div className="modal-loading">Loading full route schedule...</div>}
+          {loading && <div className="modal-loading">Loading official train timetable...</div>}
           {error && <div className="modal-error">{error}</div>}
           {!loading && !error && (
             <div className="table-responsive">
@@ -62,10 +153,10 @@ export const FullRouteModal: React.FC<Props> = ({ trainNumber, trainName, onClos
                   </tr>
                 </thead>
                 <tbody>
-                  {stops.map((s, idx) => {
+                  {displayedStops.map((s, idx) => {
                     const haltMins = Math.max(0, s.departure_mins - s.arrival_mins);
-                    const isOrigin = idx === 0;
-                    const isTerminus = idx === stops.length - 1;
+                    const isOrigin = s.stop_sequence === 0;
+                    const isTerminus = s.stop_sequence === stops.length - 1;
                     const haltStr = isOrigin
                       ? "Origin"
                       : isTerminus
@@ -75,16 +166,20 @@ export const FullRouteModal: React.FC<Props> = ({ trainNumber, trainName, onClos
                       : "Pass";
 
                     return (
-                      <tr key={`${s.station_code}-${idx}`}>
-                        <td>{idx + 1}</td>
+                      <tr key={`${s.station_code}-${s.stop_sequence}`} className={haltMins === 0 && !isOrigin && !isTerminus ? "row-pass" : ""}>
+                        <td className="num-cell">{idx + 1}</td>
                         <td className="st-name-cell">
                           <MapPin size={12} className="inline-pin" /> {s.station_name}
                         </td>
                         <td><span className="code-pill">{s.station_code}</span></td>
-                        <td>{s.arrival_time}</td>
-                        <td>{s.departure_time}</td>
-                        <td><span className="halt-pill">{haltStr}</span></td>
-                        <td>Day {s.day}</td>
+                        <td className="mono-cell">{isOrigin ? "Starts" : s.arrival_time}</td>
+                        <td className="mono-cell">{isTerminus ? "Ends" : s.departure_time}</td>
+                        <td>
+                          <span className={`halt-pill ${haltMins === 0 && !isOrigin && !isTerminus ? "pass-pill" : ""}`}>
+                            {haltStr}
+                          </span>
+                        </td>
+                        <td className="day-cell">Day {s.day}</td>
                       </tr>
                     );
                   })}
@@ -94,6 +189,6 @@ export const FullRouteModal: React.FC<Props> = ({ trainNumber, trainName, onClos
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 };
