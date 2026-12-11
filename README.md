@@ -101,6 +101,8 @@ python scripts/verify_live_system.py
 
 ## Mandatory Regression Routes Verified
 
+#these are the tested routes
+
 | Route | Origin | Destination | Direct Trains Verified | Status |
 | :--- | :--- | :--- | :--- | :--- |
 | **New Delhi -> Muzaffarpur** | `NDLS` | `MFP` | **6 direct trains** (12236, 12204, 12566, 12524, 12554, 12562) | ✅ Verified |
