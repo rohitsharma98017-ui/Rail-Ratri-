@@ -6,7 +6,7 @@ RailRoute computes optimal journey itineraries between any two railway stations 
 
 ---
 
-## ⚠️ Important Disclaimers & Assumptions
+## ⚠️ Important Disclaimers & Assumption
 
 - **Snapshot Date:** August 8, 2016 (Curated by [DataMeet](https://github.com/datameet/railways), Sanjay Bhangar, and Sajjad Anwar).
 - **Not Live Tracking:** This application does **NOT** claim live train tracking or real-time running delays.
