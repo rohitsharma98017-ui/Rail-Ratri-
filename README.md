@@ -9,7 +9,7 @@ RailRoute computes optimal journey itineraries between any two railway stations 
 ## ⚠️ Important Disclaimers & Assumption
 
 - **Snapshot Date:** August 8, 2016 (Curated by [DataMeet](https://github.com/datameet/railways), Sanjay Bhangar, and Sajjad Anwar).
-- **Not Live Tracking:** This application does **NOT** claim live train tracking or real-time running delays.
+- **Not Live Tracking:** This application does **NOT** claim live train tracking or real-time running  delays.
 - **Seat Availability:** Seat availability is not included in the offline schedule dataset. The UI provides direct, verified one-click redirection to official [IRCTC Train Search](https://www.irctc.co.in/nget/train-search) for live PNR and berth availability.
 - **Operating Days Fallback:** The source dataset does not contain day-of-week operating calendar schedules (e.g., Mon/Wed/Fri). Therefore, **all trains are modeled assuming daily operation** as a clearly documented fallback.
 - **Attribution & License:** Open dataset under **Creative Commons Zero 1.0 Universal (CC0)**. Original application code licensed under the **MIT License**.
