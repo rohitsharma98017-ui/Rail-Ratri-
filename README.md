@@ -2,7 +2,7 @@
 
 > **A professional, reliable, time-aware Indian Railways journey planning and fare calculation system.**
 
-RailRoute computes optimal journey itineraries between any two railway stations in India using authentic offline railway timetable data. It features dual routing engines (**RAPTOR** and **Time-Expanded Dijkstra**), exhaustive direct train discovery, multi-transfer connecting journeys, authentic distance-based passenger fare computation according to Ministry of Railways rules, and an interactive Leaflet route map.
+RailRoute computes optimal journey itineraries between any two railway stations in India using authentic offline railway timetable data. It features dual routing engines (**RAPTOR** and **Time-Expanded Dijkstra**), exhaustive direct train discovery, multi-transfer connecting journeys, authentic distance-based passenger fare computation according to  Ministry of Railways rules, and an interactive Leaflet route map.
 
 ---
 
